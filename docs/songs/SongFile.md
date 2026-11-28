@@ -47,6 +47,8 @@ The function accepts up to 1 MiB of JSON and passes it to [parse_song_configurat
 
 You receive configuration data only. Reading does not open the stems, verify their fingerprints, or apply settings to playback. It also does not write anything to disk. You can inspect a configuration even when its original audio folder is unavailable.
 
+Once you have read the configuration, [restore_song_configuration()](SongConfigurationPlayback.md) can verify its sources and create stopped playback with its settings restored.
+
 Like saving, reading uses blocking file access. Call it outside the audio callback.
 
 ## Protecting an existing file

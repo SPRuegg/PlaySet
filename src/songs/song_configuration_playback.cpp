@@ -1,0 +1,72 @@
+#include "song_configuration_playback.hpp"
+
+#include "song_configuration_validation.hpp"
+#include "audio/fingerprinting/macos/fingerprint_source.hpp"
+
+#include <map>
+#include <stdexcept>
+#include <utility>
+
+namespace playset {
+
+std::unique_ptr<Transport> restore_song_configuration(
+    const SongConfiguration &song, Transport::OutputFactory output, VolumeSmoothing smoothing) {
+  detail::validate_song_configuration(song);
+  const auto folder = std::filesystem::canonical(song.stem_folder);
+  std::vector<detail::FingerprintSourceVersion> versions;
+  versions.reserve(song.tracks.size());
+  for (const auto &track : song.tracks) {
+    detail::FingerprintSource source(folder / track.file);
+    versions.push_back(source.version());
+  }
+  auto prepared = prepare_stems(folder);
+  if (prepared.stems.size() != song.tracks.size())
+    throw std::runtime_error("The stem folder's track list differs from the saved configuration.");
+  std::map<std::filesystem::path, std::size_t> readers;
+  for (std::size_t i = 0; i < prepared.stems.size(); ++i)
+    if (!readers.emplace(prepared.stems[i].info().path, i).second)
+      throw std::runtime_error("Multiple track files resolve to the same source.");
+
+  std::vector<std::filesystem::path> paths;
+  paths.reserve(song.tracks.size());
+  std::vector<StemReader> ordered;
+  ordered.reserve(song.tracks.size());
+  for (const auto &track : song.tracks) {
+    const auto path = folder / track.file;
+    const auto source = readers.find(path);
+    if (source == readers.end())
+      throw std::runtime_error("A saved track is missing or resolves to a different source: " + track.file.string());
+    paths.push_back(path);
+    ordered.push_back(std::move(prepared.stems[source->second]));
+  }
+  prepared.stems = std::move(ordered);
+
+  const auto actual = fingerprint_stems(paths);
+  for (const auto &version : versions) version.verify_unchanged();
+  if (actual.fingerprint != song.fingerprint)
+    throw std::runtime_error("The source stems do not match the saved collection fingerprint.");
+  std::map<std::filesystem::path, StemFingerprint> by_source;
+  for (const auto &stem : actual.stems) by_source.emplace(stem.path, stem.fingerprint);
+  for (std::size_t i = 0; i < song.tracks.size(); ++i) {
+    const auto found = by_source.find(paths[i]);
+    const auto fingerprint = found == by_source.end() ? std::nullopt : std::optional{found->second};
+    if (fingerprint != song.tracks[i].fingerprint)
+      throw std::runtime_error("A track does not match its saved fingerprint: " + song.tracks[i].file.string());
+  }
+
+  auto transport = std::make_unique<Transport>(std::move(prepared), std::move(output), smoothing);
+  std::vector<TrackId> solos;
+  for (TrackId id = 0; id < song.tracks.size(); ++id) {
+    const auto &track = song.tracks[id];
+    transport->set_track_volume(id, track.volume);
+    transport->set_track_muted(id, track.muted);
+    if (track.solo) solos.push_back(id);
+  }
+  if (!solos.empty()) transport->set_tracks_soli(solos, true);
+  transport->set_master_volume(song.master.volume);
+  transport->set_master_muted(song.master.muted);
+  for (const auto &version : versions) version.verify_unchanged();
+  return transport;
+}
+
+} // namespace playset

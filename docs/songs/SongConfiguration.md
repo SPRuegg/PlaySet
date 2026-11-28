@@ -6,6 +6,8 @@ You can turn a configuration into JSON with `serialize_song_configuration()` and
 
 To save or read a file on disk, use the [song file functions](SongFile.md).
 
+To verify its stems and restore the mixer into stopped playback, use [restore_song_configuration()](SongConfigurationPlayback.md).
+
 ## Using the module
 
 Link your target to `PlaySet::Songs` and include `songs/song_configuration.hpp`:
