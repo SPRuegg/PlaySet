@@ -2,9 +2,9 @@
 
 `SongConfiguration` describes the source stems and mixer settings you want to keep for one song. A `.plsong` document stores those values as JSON, while the audio stays in its original folder.
 
-You can turn a configuration into JSON with `serialize_song_configuration()`. This function does not read audio, write a file, or change playback.
+You can turn a configuration into JSON with `serialize_song_configuration()` and read it back with `parse_song_configuration()`. Neither function reads audio, writes a file, or changes playback.
 
-To write that configuration to disk, use [save_song_configuration()](SongFile.md).
+To save or read a file on disk, use the [song file functions](SongFile.md).
 
 ## Using the module
 
@@ -17,6 +17,20 @@ const std::string text = playset::serialize_song_configuration(configuration);
 You supply a complete `SongConfiguration`. The function validates its fields and returns JSON with two-space indentation and a final newline. Calling it again with the same configuration returns the same text. If validation fails, it throws `std::invalid_argument` instead of returning part of a document.
 
 The `PlaySet::Songs` target uses the audio module's fingerprint types. It does not depend on playback or the console. Its JSON library stays behind this interface, so your calling code works with ordinary C++ structs and strings. To build a configuration from a loaded transport, use the separate [SongConfigurationCapture](SongConfigurationCapture.md) adapter.
+
+## Reading JSON
+
+```cpp
+const auto configuration = playset::parse_song_configuration(text);
+```
+
+Pass the complete JSON text. You get a validated configuration back, including its original IDs, track order, fingerprints, and requested mixer settings. Reading does not generate IDs or fill in missing fields. The source folder can be missing; this step only checks the document.
+
+You can change whitespace or the order of fields inside an object. Every field in the format is required, and extra fields or duplicate keys are rejected. Values must have their expected types: for example, mute takes `true` or `false`, rather than `0`, `1`, or a string. Volumes can use integer or decimal numbers, while versions and counts require integers.
+
+Malformed JSON, invalid UTF-8, trailing content, unsupported versions, and invalid configuration values throw `std::invalid_argument`. Comments are not accepted. Both reading and serialization limit the JSON to 1 MiB (`maximum_song_configuration_bytes`); reading also rejects raw null bytes and excessive nesting. An escaped null character in a path is rejected by path validation.
+
+Digest text must contain exactly 64 lowercase hexadecimal characters. Reading converts it back to the stored digest bytes, but does not calculate a fingerprint or compare it with any source audio.
 
 ## What you store
 
@@ -112,16 +126,18 @@ All fields shown are emitted, including default settings and `null` reference fi
 
 ## Validation and source access
 
-You can serialize between 1 and 256 tracks, counting references. Track IDs and filenames must each be unique within the document. Song and track IDs contain 1–128 ASCII letters, digits, hyphens, or underscores; UUID text and IDs such as `track-0` fit those rules.
+You can read or serialize between 1 and 256 tracks, counting references. Track IDs and filenames must each be unique within the document. Song and track IDs contain 1–128 ASCII letters, digits, hyphens, or underscores; UUID text and IDs such as `track-0` fit those rules.
 
 The stem folder must be an absolute path. Each track file must be a single WAV or M4A filename, with no parent path. Extensions ignore letter case. Paths cannot contain null characters, and their text must be valid UTF-8 when encoded as JSON.
 
 Track and master volumes must be finite values between `0` and `1`, inclusive. NaN and infinity are rejected rather than silently becoming JSON `null` values. This initial implementation accepts schema version `1` and the current individual and collection fingerprint versions.
 
-Serialization does not check whether the folder or files exist, verify the audio, or confirm that the collection digest agrees with its individual digests. It also does not require matching formats or sample rates. Those checks belong to source preparation and verification; this function works with the configuration you supply.
+Reading and serialization do not check whether the folder or files exist, verify the audio, or confirm that the collection digest agrees with its individual digests. They also do not require matching formats or sample rates. Those checks belong to source preparation and verification; these functions work with the configuration you supply.
 
 ## Build dependency and tests
 
 The module uses [JSON for Modern C++](https://json.nlohmann.me/integration/cmake/), pinned to version `3.12.0` and a SHA-256 archive checksum. CMake downloads it into the build directory when needed. Its sources and license stay with that downloaded dependency.
 
 `test/song_configuration_test.cpp` checks JSON fields and escaping, decimal precision, independent mixer settings, reference records, stable IDs, duplicate audio, version rejection, invalid paths and volumes, and track-count limits. These tests construct their configurations in memory and do not require source audio or a running transport.
+
+`test/song_reader_test.cpp` checks reading those values back, field order and whitespace, required fields and types, invalid digests and versions, duplicate keys, malformed JSON, and size limits. It also checks reading saved files. All fixtures are created during the tests.

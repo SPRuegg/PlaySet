@@ -7,6 +7,15 @@ add_test(
 set_tests_properties(playset.startup PROPERTIES TIMEOUT 10)
 
 find_package(Python3 REQUIRED COMPONENTS Interpreter)
+add_executable(song_reader_test song_reader_test.cpp)
+target_link_libraries(song_reader_test PRIVATE PlaySet::Songs nlohmann_json::nlohmann_json)
+set_target_properties(song_reader_test PROPERTIES CXX_EXTENSIONS OFF)
+target_compile_options(song_reader_test PRIVATE -Wall -Wextra -Wpedantic)
+foreach(case IN ITEMS roundtrip validation malformed files)
+  add_test(NAME songs.reader_${case} COMMAND song_reader_test "${case}")
+  set_tests_properties(songs.reader_${case} PROPERTIES TIMEOUT 10)
+endforeach()
+
 add_executable(song_configuration_test song_configuration_test.cpp)
 target_link_libraries(song_configuration_test PRIVATE PlaySet::Songs nlohmann_json::nlohmann_json)
 set_target_properties(song_configuration_test PROPERTIES CXX_EXTENSIONS OFF)

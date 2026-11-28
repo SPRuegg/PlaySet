@@ -1,4 +1,4 @@
-# Saving a song configuration
+# Song configuration files
 
 `save_song_configuration()` writes a [SongConfiguration](SongConfiguration.md) to a `.plsong` file. You can use the same function for a new destination or to update a file you already saved.
 
@@ -9,6 +9,7 @@ Declared in `src/songs/song_file.hpp`:
 ```cpp
 void save_song_configuration(const std::filesystem::path &file,
                               const SongConfiguration &song);
+[[nodiscard]] SongConfiguration read_song_configuration(const std::filesystem::path &file);
 ```
 
 Link your target to `PlaySet::Songs`. The public implementation lives in `src/songs/song_file.cpp`; macOS temporary-file and replacement operations stay in `src/songs/macos/atomic_song_file.cpp`.
@@ -33,6 +34,20 @@ playset::save_song_configuration(destination, configuration);
 ```
 
 Saving uses the configuration you pass. It does not change the song ID, mixer settings, playback position, or audio files. It also does not recalculate fingerprints or require that the referenced source folder currently exists. Capture and source verification remain separate operations.
+
+## Reading
+
+```cpp
+const auto configuration = playset::read_song_configuration("/Documents/Songs/Example Song.plsong");
+```
+
+Pass an absolute or relative path to an existing `.plsong` file. Extension checks ignore letter case, and a symlink to a regular file is accepted. Directories and other file types are rejected.
+
+The function accepts up to 1 MiB of JSON and passes it to [parse_song_configuration()](SongConfiguration.md#reading-json). It checks the size before opening the file and keeps enforcing the limit while reading, in case the file grows. Empty, malformed, or invalid configurations throw instead of returning a partial result. Filesystem and read failures also throw.
+
+You receive configuration data only. Reading does not open the stems, verify their fingerprints, or apply settings to playback. It also does not write anything to disk. You can inspect a configuration even when its original audio folder is unavailable.
+
+Like saving, reading uses blocking file access. Call it outside the audio callback.
 
 ## Protecting an existing file
 
@@ -61,3 +76,5 @@ Run saving outside the audio callback. It performs blocking file access, and you
 `test/song_file_test.cpp` checks new saves, overwrites, exact JSON contents, basic permissions, destination validation, parent-folder aliases, and that destination symlinks are preserved when rejected. It also checks that a save does not remove an unrelated temporary file.
 
 The failure tests limit a child process to writing 128 bytes per file. That causes a real partial write followed by a filesystem error. They verify that an existing destination keeps its original contents, a new destination is not created, and the failed calls leave no temporary files behind. The limit and signal handling apply only to that child process. An unwritable-folder check also runs when the tests are not running as root.
+
+`test/song_reader_test.cpp` checks save/read round trips, relative paths, uppercase extensions, symlinks, missing files, directories, empty and oversized files, named pipes, and malformed contents. It checks that a failed read leaves a caller's existing configuration unchanged. An unreadable-file check runs when the tests are not running as root.
