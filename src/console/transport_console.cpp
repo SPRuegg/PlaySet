@@ -2,6 +2,7 @@
 
 #include "playback/transport/transport.hpp"
 #include "songs/song_configuration_capture.hpp"
+#include "songs/song_configuration_playback.hpp"
 #include "songs/song_file.hpp"
 
 #include <charconv>
@@ -32,10 +33,11 @@ bool parse_enabled(std::string_view text) {
   if (text != "on" && text != "off") throw std::invalid_argument("Choose on or off.");
   return text == "on";
 }
-} // namespace
-
-void run_transport_console(Transport &transport, std::istream &commands,
-                           std::ostream &output, std::ostream &errors) {
+void run_commands(std::unique_ptr<Transport> &current, std::istream &commands,
+                  std::ostream &output, std::ostream &errors,
+                  std::unique_ptr<SongConfigurationCapture> capture = nullptr,
+                  std::optional<std::filesystem::path> destination = std::nullopt) {
+  if (!current) throw std::invalid_argument("The console requires a loaded transport.");
   const char *help =
       "Commands: play, pause, stop, seek <seconds>, tracks, volume <track-id> <0..1>, status, help, quit\n"
       "  mute <track-id> <on|off>\n"
@@ -44,10 +46,9 @@ void run_transport_console(Transport &transport, std::istream &commands,
       "  soli <track-id>... <on|off> (additive)\n"
       "  master-volume <0..1>\n"
       "  master-mute <on|off>\n"
+      "  open <path> (load a .plsong stopped; quote paths containing spaces)\n"
       "  save-as <path> (quote paths containing spaces; include .plsong)\n"
       "  save (update the last successful destination)\n";
-  std::unique_ptr<SongConfigurationCapture> capture;
-  std::optional<std::filesystem::path> destination;
   output << help;
   for (std::string line; output << "> " && std::getline(commands, line);) {
     try {
@@ -55,6 +56,24 @@ void run_transport_console(Transport &transport, std::istream &commands,
       std::string action, extra;
       input >> action;
       if (action.empty()) continue;
+      if (action == "open") {
+        std::string path;
+        if (!(input >> std::quoted(path)) || path.empty() || input >> extra)
+          throw std::invalid_argument("Use open <path>; quote paths containing spaces.");
+        if (current->snapshot().status == TransportStatus::playing)
+          throw std::invalid_argument("Pause or stop playback before opening another song.");
+        auto candidate_path = std::filesystem::absolute(path);
+        const auto song = read_song_configuration(candidate_path);
+        auto candidate = restore_song_configuration(song);
+        auto candidate_capture = std::make_unique<SongConfigurationCapture>(*candidate, song);
+        // Release the old capture before replacing the transport it references.
+        capture = std::move(candidate_capture);
+        current = std::move(candidate);
+        destination = std::move(candidate_path);
+        output << "Opened " << std::quoted(destination->string()) << " (stopped).\n";
+        continue;
+      }
+      auto &transport = *current;
       if (action == "quit") {
         if (input >> extra) throw std::invalid_argument("Unexpected argument.");
         break;
@@ -142,6 +161,38 @@ void run_transport_console(Transport &transport, std::istream &commands,
     } catch (const std::exception &error) {
       errors << "PlaySet: " << error.what() << '\n';
     }
+  }
+}
+
+} // namespace
+
+void run_transport_console(std::unique_ptr<Transport> &transport, std::istream &commands,
+                           std::ostream &output, std::ostream &errors) {
+  run_commands(transport, commands, output, errors);
+}
+
+void run_transport_console(const std::filesystem::path &source, std::istream &commands,
+                           std::ostream &output, std::ostream &errors) {
+  auto extension = source.extension().string();
+  for (auto &c : extension) if (c >= 'A' && c <= 'Z') c = static_cast<char>(c + ('a' - 'A'));
+  if (extension == ".plsong" && !std::filesystem::is_directory(source)) {
+    const auto file = std::filesystem::absolute(source);
+    const auto song = read_song_configuration(file);
+    auto transport = restore_song_configuration(song);
+    auto capture = std::make_unique<SongConfigurationCapture>(*transport, song);
+    output << "Opened " << std::quoted(file.string()) << " (stopped).\n";
+    run_commands(transport, commands, output, errors, std::move(capture), file);
+  } else {
+    auto prepared = prepare_stems(source);
+    output << "Prepared " << prepared.stems.size() << " stems at " << prepared.sample_rate
+           << " Hz; duration " << prepared.duration_seconds << " seconds.\n";
+    for (const auto &stem : prepared.stems) {
+      const auto &info = stem.info();
+      output << info.path.filename().string() << ": " << info.channels << " channels, "
+             << info.sample_rate << " Hz, " << info.frames << " source frames\n";
+    }
+    auto transport = std::make_unique<Transport>(std::move(prepared));
+    run_commands(transport, commands, output, errors);
   }
 }
 

@@ -29,7 +29,7 @@ add_executable(song_capture_test song_capture_test.cpp)
 target_link_libraries(song_capture_test PRIVATE PlaySet::SongCapture PlaySet::Playback)
 set_target_properties(song_capture_test PROPERTIES CXX_EXTENSIONS OFF)
 target_compile_options(song_capture_test PRIVATE -Wall -Wextra -Wpedantic)
-foreach(case IN ITEMS settings identity failures)
+foreach(case IN ITEMS settings identity failures restored_identity)
   add_test(NAME songs.capture_${case} COMMAND song_capture_test "${case}")
   set_tests_properties(songs.capture_${case} PROPERTIES TIMEOUT 15)
 endforeach()
@@ -191,6 +191,9 @@ set_tests_properties(playback.console PROPERTIES TIMEOUT 30)
 add_test(NAME console.song_saving COMMAND "${Python3_EXECUTABLE}"
   "${CMAKE_CURRENT_SOURCE_DIR}/song_save_console_test.py" "$<TARGET_FILE:transport_console_driver>")
 set_tests_properties(console.song_saving PROPERTIES TIMEOUT 30)
+add_test(NAME console.song_loading COMMAND "${Python3_EXECUTABLE}"
+  "${CMAKE_CURRENT_SOURCE_DIR}/song_load_console_test.py" "$<TARGET_FILE:transport_console_driver>")
+set_tests_properties(console.song_loading PROPERTIES TIMEOUT 30)
 
 add_executable(transport_console_test transport_console_test.cpp console_audio_output.cpp)
 target_link_libraries(transport_console_test PRIVATE PlaySet::Console)
