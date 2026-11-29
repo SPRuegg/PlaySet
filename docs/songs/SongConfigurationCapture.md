@@ -13,6 +13,7 @@ class SongConfigurationCapture {
 public:
   SongConfigurationCapture(Transport &transport,
                            const std::filesystem::path &stem_folder);
+  SongConfigurationCapture(Transport &transport, const SongConfiguration &song);
   SongConfigurationCapture(const SongConfigurationCapture &) = delete;
   SongConfigurationCapture &operator=(const SongConfigurationCapture &) = delete;
   [[nodiscard]] SongConfiguration capture();
@@ -44,7 +45,15 @@ Creating the object assigns a random UUID to this song configuration. The macOS 
 
 Repeated captures keep those song and track IDs. Changing mixer settings, pausing, seeking, stopping, and replaying do not replace them. Each call returns a separate configuration, so later edits do not change a result you already received.
 
-Creating another capture object starts a separate configuration with a new song ID. Keep your existing capture object when you want to update the same configuration. The persistent IDs belong to this object; they are not new fields or file-format responsibilities inside the transport.
+Creating another capture object from a stem folder starts a separate configuration with a new song ID. Keep your existing capture object when you want to update the same configuration. The persistent IDs belong to this object; they are not new fields or file-format responsibilities inside the transport.
+
+After [restoring a saved configuration](SongConfigurationPlayback.md), use the other constructor to continue that same configuration:
+
+```cpp
+playset::SongConfigurationCapture capture(*transport, configuration);
+```
+
+This keeps the saved song ID, each persistent track ID, and the expected collection and individual fingerprints. The constructor checks the configuration and matches its source filenames and order to the transport. It does not fingerprint the audio itself; restore and verify the song first. Later `capture()` calls check those saved fingerprints before returning updated mixer settings.
 
 ## Capturing mixer settings
 
@@ -56,7 +65,7 @@ The source bindings stay tied to the loaded tracks. Adding another file to the f
 
 ## Fingerprints and failures
 
-The first successful capture establishes the expected collection fingerprint. Each later call recalculates the fingerprints for those same loaded source paths and rejects a collection mismatch. It does not reuse a cached hash without checking the sources again.
+For a new configuration, the first successful capture establishes the expected collection and individual fingerprints. For a restored configuration, those values come from the saved document. Each call recalculates the fingerprints for those same loaded source paths and rejects a collection mismatch or a changed per-track assignment. It does not reuse a cached hash without checking the sources again.
 
 Each included track receives its individual fingerprint by source path, so identical audio in separate files keeps separate track records and settings. Click and guide references follow the [collection exclusion rules](../audio/fingerprinting/StemCollection.md#reference-tracks): they carry `null` individual fingerprints and do not affect collection identity when their audio changes. Those excluded reference files are not revalidated by capture.
 
@@ -68,4 +77,4 @@ An unsuccessful capture returns no partial configuration, does not establish a n
 
 Create and use the object on the transport's control thread. Fingerprinting performs blocking file access and uses its own readers, while the audio thread continues independently. Do not call it from an audio callback or from a second thread that could race with control changes.
 
-`test/song_capture_test.cpp` uses silent test output. It checks live requested settings, additive solos, muted volumes, master controls, reference settings, duplicate stems, stable IDs, folder validation, failed-capture recovery, and that capture leaves playback running at its existing position. It never opens an audio device.
+`test/song_capture_test.cpp` uses silent test output. It checks live requested settings, additive solos, muted volumes, master controls, reference settings, duplicate stems, stable IDs, restored configurations, saved fingerprint baselines, folder validation, failed-capture recovery, and that capture leaves playback running at its existing position. It never opens an audio device.

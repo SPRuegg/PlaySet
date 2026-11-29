@@ -2,15 +2,18 @@
 
 #include "audio/fingerprinting/stem_collection.hpp"
 
+#include <cstddef>
 #include <cstdint>
 #include <filesystem>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace playset {
 
 inline constexpr std::uint32_t song_schema_version = 1;
+inline constexpr std::size_t maximum_song_configuration_bytes = 1024 * 1024;
 
 struct SongTrackConfiguration {
   std::string id;
@@ -37,5 +40,6 @@ struct SongConfiguration {
 
 // Validates and returns JSON without accessing source audio or writing a file.
 [[nodiscard]] std::string serialize_song_configuration(const SongConfiguration &song);
+[[nodiscard]] SongConfiguration parse_song_configuration(std::string_view text);
 
 } // namespace playset

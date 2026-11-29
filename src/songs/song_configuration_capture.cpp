@@ -1,6 +1,7 @@
 #include "song_configuration_capture.hpp"
 
 #include "macos/song_id.hpp"
+#include "song_configuration_validation.hpp"
 #include "playback/transport/transport.hpp"
 
 #include <map>
@@ -12,14 +13,30 @@ SongConfigurationCapture::SongConfigurationCapture(
     Transport &transport, const std::filesystem::path &stem_folder)
     : transport_(transport), id_(detail::create_song_id()),
       stem_folder_(std::filesystem::canonical(stem_folder)) {
+  bind_sources(nullptr);
+}
+
+SongConfigurationCapture::SongConfigurationCapture(Transport &transport, const SongConfiguration &song)
+    : transport_(transport), id_(song.id), stem_folder_(std::filesystem::canonical(song.stem_folder)),
+      expected_(song.fingerprint) {
+  detail::validate_song_configuration(song);
+  bind_sources(&song);
+}
+
+void SongConfigurationCapture::bind_sources(const SongConfiguration *song) {
   if (!std::filesystem::is_directory(stem_folder_))
     throw std::invalid_argument("The song source must be a stem folder.");
   const auto stems = transport_.stems();
+  if (song && stems.size() != song->tracks.size())
+    throw std::invalid_argument("Loaded tracks differ from the saved configuration.");
   sources_.reserve(stems.size());
   for (std::size_t i = 0; i < stems.size(); ++i) {
     if (stems[i].path.parent_path() != stem_folder_)
       throw std::invalid_argument("The stem folder must contain the transport's loaded sources directly.");
-    sources_.push_back({i, "track-" + std::to_string(i), stems[i].path});
+    if (song && stems[i].path.filename() != song->tracks[i].file)
+      throw std::invalid_argument("Loaded source order differs from the saved configuration.");
+    sources_.push_back({i, song ? song->tracks[i].id : "track-" + std::to_string(i), stems[i].path,
+                        song ? song->tracks[i].fingerprint : std::nullopt});
   }
 }
 
@@ -54,8 +71,11 @@ SongConfiguration SongConfigurationCapture::capture() {
   for (std::size_t i = 0; i < sources_.size(); ++i) {
     const auto found = by_source.find(sources_[i].path);
     if (found != by_source.end()) song.tracks[i].fingerprint = found->second;
+    if (expected_ && song.tracks[i].fingerprint != sources_[i].fingerprint)
+      throw std::runtime_error("Source stems no longer match their saved track assignments.");
   }
   song.fingerprint = fingerprints.fingerprint;
+  for (std::size_t i = 0; i < sources_.size(); ++i) sources_[i].fingerprint = song.tracks[i].fingerprint;
   expected_ = song.fingerprint;
   return song;
 }

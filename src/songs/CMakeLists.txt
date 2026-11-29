@@ -8,7 +8,13 @@ FetchContent_Declare(nlohmann_json
 )
 FetchContent_MakeAvailable(nlohmann_json)
 
-add_library(playset_songs STATIC song_configuration.cpp song_file.cpp macos/atomic_song_file.cpp)
+add_library(playset_songs STATIC
+  song_configuration.cpp
+  song_configuration_reader.cpp
+  song_configuration_validation.cpp
+  song_file.cpp
+  macos/atomic_song_file.cpp
+)
 add_library(PlaySet::Songs ALIAS playset_songs)
 target_link_libraries(playset_songs PUBLIC PlaySet::Audio PRIVATE nlohmann_json::nlohmann_json)
 target_compile_features(playset_songs PUBLIC cxx_std_20)
@@ -20,3 +26,9 @@ add_library(PlaySet::SongCapture ALIAS playset_song_capture)
 target_link_libraries(playset_song_capture PUBLIC PlaySet::Songs PRIVATE PlaySet::Playback)
 set_target_properties(playset_song_capture PROPERTIES CXX_EXTENSIONS OFF)
 target_compile_options(playset_song_capture PRIVATE -Wall -Wextra -Wpedantic)
+
+add_library(playset_song_playback STATIC song_configuration_playback.cpp)
+add_library(PlaySet::SongPlayback ALIAS playset_song_playback)
+target_link_libraries(playset_song_playback PUBLIC PlaySet::Songs PlaySet::Playback)
+set_target_properties(playset_song_playback PROPERTIES CXX_EXTENSIONS OFF)
+target_compile_options(playset_song_playback PRIVATE -Wall -Wextra -Wpedantic)

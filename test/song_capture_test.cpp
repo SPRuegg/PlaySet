@@ -176,6 +176,36 @@ void failures() {
   require(transport.snapshot().status == TransportStatus::stopped && loaded.output_count == 1,
           "Failed capture changed the current transport");
 }
+
+void restored_identity() {
+  Loaded loaded;
+  SongConfigurationCapture initial(*loaded.transport, loaded.folder.path);
+  auto saved = initial.capture();
+  saved.id = "restored-song";
+  saved.tracks[0].id = "persistent-42";
+  saved.tracks[1].id = "persistent-7";
+  SongConfigurationCapture restored(*loaded.transport, saved);
+  loaded.transport->set_track_volume(0, 0.375);
+  const auto current = restored.capture();
+  require(current.id == saved.id && current.tracks[0].id == "persistent-42" &&
+              current.tracks[1].id == "persistent-7" && current.tracks[0].volume == 0.375 &&
+              current.fingerprint == saved.fingerprint,
+          "Restored capture lost saved identities, verification baseline, or live edits");
+  auto wrong = saved;
+  wrong.tracks.pop_back();
+  rejects([&] { SongConfigurationCapture invalid(*loaded.transport, wrong); });
+  wrong = saved;
+  std::swap(wrong.tracks[0], wrong.tracks[1]);
+  rejects([&] { SongConfigurationCapture invalid(*loaded.transport, wrong); });
+  wrong = saved;
+  wrong.tracks[0].id = "invalid id";
+  rejects([&] { SongConfigurationCapture invalid(*loaded.transport, wrong); });
+  wrong = saved;
+  wrong.tracks[0].fingerprint->digest[0] ^= 1;
+  SongConfigurationCapture mismatched(*loaded.transport, wrong);
+  rejects([&] { (void)mismatched.capture(); });
+  require(restored.capture().id == saved.id, "A failed independent capture changed saved identity");
+}
 }
 
 int main(int argc, char *argv[]) {
@@ -185,6 +215,7 @@ int main(int argc, char *argv[]) {
     if (test == "settings") settings();
     else if (test == "identity") identity();
     else if (test == "failures") failures();
+    else if (test == "restored_identity") restored_identity();
     else throw std::runtime_error("Unknown song capture test case");
   } catch (const std::exception &error) {
     std::cerr << error.what() << '\n';

@@ -10,6 +10,7 @@ class Transport;
 class SongConfigurationCapture {
 public:
   SongConfigurationCapture(Transport &transport, const std::filesystem::path &stem_folder);
+  SongConfigurationCapture(Transport &transport, const SongConfiguration &song);
   SongConfigurationCapture(const SongConfigurationCapture &) = delete;
   SongConfigurationCapture &operator=(const SongConfigurationCapture &) = delete;
   [[nodiscard]] SongConfiguration capture();
@@ -19,7 +20,10 @@ private:
     std::size_t track_id;
     std::string id;
     std::filesystem::path path;
+    std::optional<StemFingerprint> fingerprint;
   };
+
+  void bind_sources(const SongConfiguration *song);
 
   Transport &transport_;
   std::string id_;
