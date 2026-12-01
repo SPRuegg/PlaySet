@@ -66,6 +66,8 @@ signals.reset();
 
 Keep accumulation, reading, and reset on one thread. This class has no cross-thread publication or locking. Do not read or reset it from a control thread while the audio thread is updating it.
 
+To share readings, fill a [SignalSnapshot](SignalSnapshot.md) on that owning thread and copy it through [SignalPublisher](SignalPublisher.md). Other threads can then read a complete published snapshot without accessing the accumulator.
+
 All storage has a fixed capacity. Collecting samples, reading results, and resetting do not allocate memory, perform file access, or wait. Samples and squared sums are accumulated using `double` values. Reading calculates RMS only for the configured tracks and output channels.
 
 This API is available to callers of `mix_stem_block()`. Normal buffered playback and the transport console do not collect or expose these readings yet, and this component does not determine whether a transport is paused or stopped.

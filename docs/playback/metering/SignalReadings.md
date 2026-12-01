@@ -68,3 +68,5 @@ The track array has room for up to 256 tracks. Read only its first `track_count`
 ## Obtaining readings
 
 Use [SignalAccumulator](SignalAccumulator.md) to fill this struct. Reading produces an ordinary value you own; modifying it does not change the accumulator or playback. The struct itself does not synchronize access between threads.
+
+For cross-thread access, place the readings in a [SignalSnapshot](SignalSnapshot.md) and publish them through [SignalPublisher](SignalPublisher.md). Keep reading the accumulator itself on its owning thread.
