@@ -1,5 +1,6 @@
 add_library(playset_playback STATIC
   mixing/mixer_controls.cpp
+  metering/signal_accumulator.cpp
   buffering/stem_block.cpp
   buffering/stem_block_queue.cpp
   transport/transport.cpp

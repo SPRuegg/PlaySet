@@ -7,6 +7,15 @@ add_test(
 set_tests_properties(playset.startup PROPERTIES TIMEOUT 10)
 
 find_package(Python3 REQUIRED COMPONENTS Interpreter)
+add_executable(signal_meter_test signal_meter_test.cpp)
+target_link_libraries(signal_meter_test PRIVATE PlaySet::Playback)
+set_target_properties(signal_meter_test PROPERTIES CXX_EXTENSIONS OFF)
+target_compile_options(signal_meter_test PRIVATE -Wall -Wextra -Wpedantic)
+foreach(case IN ITEMS levels portions controls smoothing)
+  add_test(NAME playback.signal_${case} COMMAND signal_meter_test "${case}")
+  set_tests_properties(playback.signal_${case} PROPERTIES TIMEOUT 10)
+endforeach()
+
 find_program(AFCONVERT_EXECUTABLE NAMES afconvert REQUIRED)
 set(M4A_FIXTURE "${CMAKE_CURRENT_BINARY_DIR}/fixtures/tone.m4a")
 set(ALAC_FIXTURE "${CMAKE_CURRENT_BINARY_DIR}/fixtures/tone-alac.m4a")

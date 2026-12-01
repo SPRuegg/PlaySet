@@ -1,5 +1,7 @@
 #include "stem_block.hpp"
 
+#include "playback/metering/signal_accumulator.hpp"
+
 #include <algorithm>
 #include <cassert>
 #include <stdexcept>
@@ -48,10 +50,12 @@ std::size_t decode_stem_block(PreparedSong &song, StemBlock &block) {
 }
 
 std::uint64_t mix_stem_block(const StemBlock &block, std::size_t first_frame,
-                             std::span<float> output, VolumeSmoother *volume) noexcept {
+                             std::span<float> output, VolumeSmoother *volume,
+                             SignalAccumulator *signals) noexcept {
   assert(output.size() % output_channels == 0);
   assert(first_frame <= block.frames);
   assert(output.size() / output_channels <= block.frames - first_frame);
+  assert(!signals || signals->track_count() == block.track_count());
   std::uint64_t clipped = 0;
   for (std::size_t frame = 0; frame < output.size() / output_channels;
        ++frame) {
@@ -62,14 +66,20 @@ std::uint64_t mix_stem_block(const StemBlock &block, std::size_t first_frame,
       const auto source_sample = (first_frame + frame) * output_channels + channel;
       double sum = 0;
       for (std::size_t track = 0; track < block.track_count(); ++track) {
-        sum += block.track(track)[source_sample] * (volume ? gains[track] : 1.0);
+        const double source = block.track(track)[source_sample];
+        const double contribution = source * (volume ? gains[track] : 1.0);
+        sum += contribution;
+        if (signals) signals->record_track(track, channel, source, contribution);
       }
       sum *= master;
-      if (sum < -1.0 || sum > 1.0)
+      const bool limited = sum < -1.0 || sum > 1.0;
+      if (limited)
         ++clipped;
+      if (signals) signals->record_output(channel, sum, limited);
       output[frame * output_channels + channel] =
           static_cast<float>(std::clamp(sum, -1.0, 1.0));
     }
+    if (signals) ++signals->frames_;
   }
   return clipped;
 }

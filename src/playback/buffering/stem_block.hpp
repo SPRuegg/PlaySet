@@ -8,6 +8,7 @@
 #include <vector>
 
 namespace playset {
+class SignalAccumulator;
 
 inline constexpr std::size_t playback_block_frames = 512;
 inline constexpr std::size_t output_channels = 2;
@@ -29,6 +30,7 @@ std::size_t decode_stem_block(PreparedSong &song, StemBlock &block);
 
 // Sum with double precision, apply master controls, count overloads, then clamp.
 std::uint64_t mix_stem_block(const StemBlock &block, std::size_t first_frame,
-                             std::span<float> output, VolumeSmoother *volume = nullptr) noexcept;
+                             std::span<float> output, VolumeSmoother *volume = nullptr,
+                             SignalAccumulator *signals = nullptr) noexcept;
 
 } // namespace playset
