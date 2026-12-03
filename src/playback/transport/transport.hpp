@@ -49,6 +49,7 @@ public:
   void set_master_muted(bool muted);
   [[nodiscard]] std::vector<TrackSnapshot> tracks() const;
   [[nodiscard]] TransportSnapshot snapshot();
+  [[nodiscard]] SignalSnapshot signal_levels();
 
 private:
   std::vector<StemInfo> stems_;
@@ -58,6 +59,7 @@ private:
   std::unique_ptr<BufferedPlayback> playback_;
   std::unique_ptr<PlaybackOutput> output_;
   TransportStatus status_ = TransportStatus::stopped;
+  SignalSnapshot latest_signals_;
 };
 
 } // namespace playset

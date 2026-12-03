@@ -26,7 +26,7 @@ struct SignalSnapshot {
 
 For example, a portion starting at frame `1000` and consuming 512 source frames has `first_frame = 1000` and `end_frame = 1512`. The ending position is exclusive: frame `1512` was not part of that portion.
 
-The measured frame count and source range describe different things. If an output window contains silence because audio was unavailable, the source position can stay still while output frames pass. Do not calculate source position from the meter's measured frame count alone.
+During normal playback, the measured frame count covers the source frames mixed in that window. If audio is unavailable, the meter reports silence with zero measured frames and keeps its source position unchanged. A silent snapshot has equal start and end positions.
 
 The caller assigns `generation` when preparing a snapshot. It can use a new generation after a seek or playback restart, then ignore readings from the previous generation. This struct does not choose generation values, decide whether playback is active, or invalidate earlier readings itself.
 

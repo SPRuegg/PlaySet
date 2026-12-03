@@ -26,6 +26,15 @@ foreach(case IN ITEMS snapshots concurrent maximum allocations)
 endforeach()
 
 find_program(AFCONVERT_EXECUTABLE NAMES afconvert REQUIRED)
+add_executable(signal_playback_test signal_playback_test.cpp)
+target_link_libraries(signal_playback_test PRIVATE PlaySet::Playback)
+set_target_properties(signal_playback_test PROPERTIES CXX_EXTENSIONS OFF)
+target_compile_options(signal_playback_test PRIVATE -Wall -Wextra -Wpedantic)
+foreach(case IN ITEMS timing underruns transport ending concurrent)
+  add_test(NAME playback.signal_playback_${case} COMMAND signal_playback_test "${case}")
+  set_tests_properties(playback.signal_playback_${case} PROPERTIES TIMEOUT 15)
+endforeach()
+
 set(M4A_FIXTURE "${CMAKE_CURRENT_BINARY_DIR}/fixtures/tone.m4a")
 set(ALAC_FIXTURE "${CMAKE_CURRENT_BINARY_DIR}/fixtures/tone-alac.m4a")
 add_custom_command(

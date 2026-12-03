@@ -1,6 +1,8 @@
 #include "playback/buffering/stem_block.hpp"
 #include "playback/metering/signal_accumulator.hpp"
 #include "playback/metering/signal_publisher.hpp"
+#include "playback/metering/signal_meter.hpp"
+#include "playback/buffering/stem_block_queue.hpp"
 
 #include <algorithm>
 #include <array>
@@ -166,6 +168,8 @@ void allocations() {
   VolumeSmoother smoother(controls, 44100);
   SignalAccumulator accumulator(maximum_tracks);
   SignalPublisher publisher(maximum_tracks);
+  SignalMeter integrated(maximum_tracks, 8000);
+  StemBlockQueue queue(maximum_tracks);
   SignalSnapshot publication, received;
   std::array<float, playback_block_frames * output_channels> output{};
   bool readable = true;
@@ -181,6 +185,16 @@ void allocations() {
     publisher.publish(publication);
     readable = publisher.try_read(received) && readable;
     accumulator.reset();
+    auto *queued = queue.begin_write();
+    if (!queued) { readable = false; break; }
+    queued->frames = block.frames;
+    for (std::size_t track = 0; track < maximum_tracks; ++track)
+      std::copy(block.track(track).begin(), block.track(track).end(), queued->track(track).begin());
+    queue.commit_write();
+    readable = queue.render(output, &smoother, false, &integrated).frames == block.frames && readable;
+    integrated.flush();
+    integrated.silence();
+    integrated.reset(0, window + 1);
   }
   count_allocations = false;
   require(allocation_count == 0 && readable && received.generation == 15 && received.readings.frames == block.frames,

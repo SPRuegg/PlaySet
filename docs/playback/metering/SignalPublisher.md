@@ -63,7 +63,7 @@ Each shared value is stored in a lock-free atomic. A revision marks the beginnin
 
 The rendering thread does not lock, allocate memory, retry for a reader, or wait for one to finish. Readers also use fixed storage and do not wait or retry inside `try_read()`. The build checks that the required atomic types are always lock-free on the target platform.
 
-This publisher does not schedule measurement windows or connect itself to normal playback. It provides the transfer mechanism; the caller controls when to accumulate, publish, reset, and refresh.
+This publisher handles the transfer of readings between threads. [SignalMeter](SignalMeter.md) uses it to publish timed windows during normal playback; the publisher itself does not schedule measurements or decide when playback is silent.
 
 ## Tests
 

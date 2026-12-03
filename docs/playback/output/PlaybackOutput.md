@@ -45,6 +45,10 @@ The native output waits for a prepared bank to be applied at a callback boundary
 
 `position_frames()` describes source audio supplied for output. The device may still have some of that audio buffered, so this is not an exact measurement of what you have already heard.
 
+### Signal readings in an output implementation
+
+Normal calls to `BufferedPlayback::render()` collect signal readings automatically. When your audio callback supplies silence without rendering, call `silence_signals()` on that same callback thread to clear old readings. The native macOS output does this while paused. Keep this call on the audio consumer; the control thread uses `invalidate_signal_levels()` instead.
+
 ### Thread ownership and lifetime
 
 Keep these methods on one control thread. The output's audio callback runs independently. Do not call methods that wait, such as `pause()` or `seek()`, from that callback.

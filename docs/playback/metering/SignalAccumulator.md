@@ -70,7 +70,7 @@ To share readings, fill a [SignalSnapshot](SignalSnapshot.md) on that owning thr
 
 All storage has a fixed capacity. Collecting samples, reading results, and resetting do not allocate memory, perform file access, or wait. Samples and squared sums are accumulated using `double` values. Reading calculates RMS only for the configured tracks and output channels.
 
-This API is available to callers of `mix_stem_block()`. Normal buffered playback and the transport console do not collect or expose these readings yet, and this component does not determine whether a transport is paused or stopped.
+[SignalMeter](SignalMeter.md) uses this accumulator during normal buffered playback. You can also supply your own accumulator to `mix_stem_block()`. The accumulator itself does not decide whether a transport is paused or stopped.
 
 ## Tests
 

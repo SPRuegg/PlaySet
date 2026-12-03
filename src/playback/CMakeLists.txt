@@ -2,6 +2,7 @@ add_library(playset_playback STATIC
   mixing/mixer_controls.cpp
   metering/signal_accumulator.cpp
   metering/signal_publisher.cpp
+  metering/signal_meter.cpp
   buffering/stem_block.cpp
   buffering/stem_block_queue.cpp
   transport/transport.cpp

@@ -14,6 +14,7 @@ BufferedPlayback::BufferedPlayback(PreparedSong song, std::int64_t start_frame,
                                    std::shared_ptr<MixerControls> volumes,
                                    VolumeSmoothing smoothing)
     : song_(std::move(song)), volumes_(std::move(volumes)) {
+  signals_ = std::make_unique<SignalMeter>(song_.stems.size(), song_.sample_rate, start_frame);
   for (auto &bank : banks_) bank = std::make_unique<Bank>(song_.stems.size());
   banks_[0]->origin = start_frame;
   if (volumes_) {
@@ -118,6 +119,8 @@ std::optional<std::int64_t> BufferedPlayback::apply_pending_seek() noexcept {
   active_bank_.store(next, std::memory_order_release);
   exhausted_.store(false, std::memory_order_release);
   stalled_ = false;
+  const auto generation = signal_generation_.fetch_add(1) + 1;
+  signals_->reset(origin, generation);
   return origin;
 }
 
@@ -128,10 +131,13 @@ void BufferedPlayback::acknowledge_seek() noexcept {
 
 std::size_t BufferedPlayback::render(std::span<float> output) noexcept {
   if (output.empty()) return 0;
+  update_signal_generation();
   auto &bank = *banks_[active_bank_.load(std::memory_order_relaxed)];
   const auto producer_finished = bank.finished.load(std::memory_order_acquire);
   if (volume_smoother_) volume_smoother_->begin_render();
-  const auto result = bank.queue.render(output, volume_smoother_.get(), producer_finished);
+  const auto result = bank.queue.render(output, volume_smoother_.get(), producer_finished, signals_.get());
+  if (result.frames == 0) signals_->silence();
+  else if (producer_finished && bank.queue.ready_blocks() == 0) signals_->flush();
   rendered_frames_.fetch_add(result.frames, std::memory_order_relaxed);
   clipped_samples_.fetch_add(result.clipped_samples, std::memory_order_relaxed);
   if (result.frames == 0 && producer_finished)
@@ -145,6 +151,33 @@ std::size_t BufferedPlayback::render(std::span<float> output) noexcept {
 
 void BufferedPlayback::settle_volumes() noexcept {
   if (volume_smoother_) volume_smoother_->settle();
+}
+
+void BufferedPlayback::update_signal_generation() noexcept {
+  const auto generation = signal_generation_.load();
+  if (generation != signals_->generation()) signals_->reset(signals_->position(), generation);
+}
+
+void BufferedPlayback::silence_signals() noexcept {
+  update_signal_generation();
+  signals_->silence();
+}
+
+void BufferedPlayback::invalidate_signal_levels() noexcept {
+  signal_generation_.fetch_add(1);
+}
+
+std::uint64_t BufferedPlayback::signal_generation() const noexcept {
+  return signal_generation_.load();
+}
+
+bool BufferedPlayback::try_read_signal_levels(SignalSnapshot &snapshot) const noexcept {
+  const auto generation = signal_generation_.load();
+  SignalSnapshot candidate;
+  if (!signals_->try_read(candidate) || candidate.generation != generation ||
+      generation != signal_generation_.load()) return false;
+  snapshot = candidate;
+  return true;
 }
 
 bool BufferedPlayback::exhausted() const noexcept {
