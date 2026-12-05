@@ -19,7 +19,8 @@ The function sets `block.frames` to the largest number of frames returned by any
 ```cpp
 std::uint64_t mix_stem_block(const StemBlock &block, std::size_t first_frame,
                             std::span<float> output,
-                            VolumeSmoother *volume = nullptr) noexcept;
+                            VolumeSmoother *volume = nullptr,
+                            SignalAccumulator *signals = nullptr) noexcept;
 ```
 
 `mix_stem_block()` combines the tracks in a block into one left and right output. You choose where to start with `first_frame`. For example, `0` starts at the beginning of the block, while `100` skips its first 100 frames.
@@ -37,6 +38,8 @@ For example, two tracks that add up to `1.5` become `0.75` at a master volume of
 If a combined sample falls outside that range, it is clipped to the nearest limit. For example, `1.2` becomes `1`. The function returns how many samples needed this adjustment. Left and right count separately, so clipping both channels in one frame adds two to the count. A sample already at either limit needs no adjustment and is not counted.
 
 The original audio in the block stays unchanged, and the function uses the output buffer you provide without allocating more memory. It moves the smoother forward as it mixes, but leaves keeping track of which audio has been used to the caller.
+
+You can also pass a [SignalAccumulator](../metering/SignalAccumulator.md) to measure that portion of audio while it is mixed. The accumulator must match the block's track count. It keeps source levels before track controls, each track's contribution after those controls, and combined output levels after master controls but before clipping. Measurement uses the same smoothed adjustments as the output, and does not change the resulting audio. Omit it to leave measurement disabled.
 
 ## Example
 

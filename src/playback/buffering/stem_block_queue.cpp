@@ -1,5 +1,7 @@
 #include "stem_block_queue.hpp"
 
+#include "playback/metering/signal_meter.hpp"
+
 #include <algorithm>
 #include <cassert>
 
@@ -35,7 +37,7 @@ void StemBlockQueue::reset() noexcept {
 }
 
 RenderResult StemBlockQueue::render(std::span<float> output, VolumeSmoother *volume,
-                                    bool producer_finished) noexcept {
+                                    bool producer_finished, SignalMeter *signals) noexcept {
   assert(output.size() % output_channels == 0);
   std::fill(output.begin(), output.end(), 0.0F);
   RenderResult result;
@@ -47,16 +49,18 @@ RenderResult StemBlockQueue::render(std::span<float> output, VolumeSmoother *vol
     std::size_t available = 0;
     for (auto index = read; index != write && available < requested; ++index)
       available += blocks_[index % capacity].frames - (index == read ? read_offset_ : 0);
-    if (available < requested) return result;
+    if (available < requested) {
+      if (signals && requested != 0) signals->silence();
+      return result;
+    }
   }
   while (result.frames < requested && read != write) {
     const auto &block = blocks_[read % capacity];
     const auto count =
         std::min(requested - result.frames, block.frames - read_offset_);
-    result.clipped_samples +=
-        mix_stem_block(block, read_offset_,
-                       output.subspan(result.frames * output_channels,
-                                      count * output_channels), volume);
+    const auto portion = output.subspan(result.frames * output_channels, count * output_channels);
+    result.clipped_samples += signals ? signals->mix(block, read_offset_, portion, volume)
+                                     : mix_stem_block(block, read_offset_, portion, volume);
     read_offset_ += count;
     result.frames += count;
     if (read_offset_ == block.frames) {

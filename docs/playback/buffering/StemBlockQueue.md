@@ -17,7 +17,7 @@ public:
   void commit_write() noexcept;
   void reset() noexcept;
   RenderResult render(std::span<float> output, VolumeSmoother *volume = nullptr,
-                      bool producer_finished = false) noexcept;
+                      bool producer_finished = false, SignalMeter *signals = nullptr) noexcept;
   [[nodiscard]] std::size_t ready_blocks() const noexcept;
   // Private queue storage and positions omitted here.
 };
@@ -32,7 +32,7 @@ Implemented in `src/playback/buffering/stem_block_queue.cpp`.
 | `StemBlockQueue(track_count)` | Allocates the blocks needed to hold audio for every track. |
 | `begin_write()` | Returns the next free block, or `nullptr` if the queue is full. |
 | `commit_write()` | Publishes the filled block so playback can read it. |
-| `render(output, volume, producer_finished)` | Mixes prepared audio into the output buffer and returns a `RenderResult`. |
+| `render(output, volume, producer_finished, signals)` | Mixes prepared audio into the output buffer and returns a `RenderResult`. |
 | `reset()` | Clears an inactive queue so it can be filled for another position. |
 | `ready_blocks()` | Returns the number of published blocks not yet fully consumed. |
 
@@ -55,6 +55,8 @@ When `producer_finished` is `true`, the queue can render fewer frames and pad th
 One callback can use part of a block or read across several blocks. Because the queue remembers where the previous read stopped, any unused audio stays ready for the next callback. An empty output buffer consumes nothing and returns zero counts.
 
 If you supply a `VolumeSmoother`, the queue uses it to adjust the track volumes and master output while mixing. It must cover the same number of tracks, and you must call its `begin_render()` first. Both channels use the same adjustment for each frame. Without a smoother, tracks and master output stay at their original levels.
+
+If you supply a [SignalMeter](../metering/SignalMeter.md), the queue measures the audio it actually mixes. Measurement can split a block into smaller windows without changing which source frames are consumed. An underrun clears the readings and keeps the source position still. The caller handles publishing a final partial window once it knows the song has ended.
 
 ### Capacity
 
