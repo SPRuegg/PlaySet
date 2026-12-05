@@ -5,6 +5,7 @@
 #include <atomic>
 
 namespace playset {
+class SignalMeter;
 
 struct RenderResult {
   std::size_t frames = 0;
@@ -25,7 +26,7 @@ public:
   void reset() noexcept;
   // At most maximum_render_frames; keep audio untouched on shortage unless finished.
   RenderResult render(std::span<float> output, VolumeSmoother *volume = nullptr,
-                      bool producer_finished = false) noexcept;
+                      bool producer_finished = false, SignalMeter *signals = nullptr) noexcept;
   [[nodiscard]] std::size_t ready_blocks() const noexcept;
 
 private:

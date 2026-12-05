@@ -60,7 +60,10 @@ OSStatus render(void *user, AudioUnitRenderActionFlags *flags,
   if (!playing || !state.was_playing) state.playback.settle_volumes();
   std::size_t frames = 0;
   if (playing) frames = state.playback.render(output);
-  else std::fill(output.begin(), output.end(), 0.0F);
+  else {
+    std::fill(output.begin(), output.end(), 0.0F);
+    state.playback.silence_signals();
+  }
   if (frames == 0) *flags |= kAudioUnitRenderAction_OutputIsSilence;
   else *flags &= ~kAudioUnitRenderAction_OutputIsSilence;
   if (frames > 0) {

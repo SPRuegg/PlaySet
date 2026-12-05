@@ -20,6 +20,10 @@ public:
   void acknowledge_seek() noexcept;
   std::size_t render(std::span<float> output) noexcept;
   void settle_volumes() noexcept;
+  void silence_signals() noexcept;
+  void invalidate_signal_levels() noexcept;
+  [[nodiscard]] std::uint64_t signal_generation() const noexcept;
+  bool try_read_signal_levels(SignalSnapshot &snapshot) const noexcept;
   [[nodiscard]] bool exhausted() const noexcept;
   [[nodiscard]] PlaybackReport report() const noexcept;
   void rethrow_if_failed() const;
@@ -42,6 +46,10 @@ Implemented in `src/playback/buffering/buffered_playback.cpp`.
 | `acknowledge_seek()` | Confirms the switch after the output updates its position and timing. |
 | `render(output)` | Fills an output buffer and returns the number of source frames consumed. |
 | `settle_volumes()` | Applies accepted volume targets immediately instead of continuing a ramp. |
+| `silence_signals()` | Clears signal readings from the audio consumer while output is silent. |
+| `invalidate_signal_levels()` | Invalidates earlier readings from the control thread. |
+| `signal_generation()` | Returns the current reading generation. |
+| `try_read_signal_levels(snapshot)` | Tries once to copy a complete reading from the current generation. |
 | `exhausted()` | Returns whether playback has confirmed that the background reader is finished and no queued audio remains. |
 | `report()` | Returns the accumulated playback counters. |
 | `rethrow_if_failed()` | Throws any decoding error saved by the background thread, so the calling code can handle it. |
@@ -89,6 +97,18 @@ Each queue's sample storage is 36 KiB per track. With two banks, the instance us
 Call `settle_volumes()` on the audio thread while output is silent or immediately before resuming. This lets paused volume changes take effect without briefly playing at the previous levels.
 
 If a control update overlaps the read, the method uses the last complete set of targets accepted by the smoother. It does nothing when no volume controls were supplied.
+
+### Signal readings
+
+Each instance measures the audio it renders through a [SignalMeter](../metering/SignalMeter.md). Decoded samples waiting in a queue do not appear early. A full window covers 50 ms at the song's sample rate; once the reader has confirmed the end, the last available audio can publish a shorter window.
+
+On a reader thread, call `try_read_signal_levels(snapshot)` to copy a complete reading. If publication overlaps your read or the playback generation has changed, it returns `false` and leaves your snapshot unchanged. You can try again later.
+
+Call `invalidate_signal_levels()` from the control thread when earlier readings should no longer be shown. It advances an atomic generation number without touching the audio thread's accumulator. The next render or silent callback resets measurement to that generation. Applying a prepared seek also starts a new generation at its destination. `signal_generation()` lets you check which generation is current.
+
+Only the audio consumer calls `silence_signals()`. Use it when your output supplies silence without calling `render()`, such as during pause. It clears pending measurements and publishes zero levels at the retained source position. Repeated silent callbacks avoid publishing the same empty reading again.
+
+These operations do not allocate memory or make the audio thread wait. Transport provides the simpler [signal_levels()](../transport/SignalLevels.md) interface when you also need paused, stopped, and ended state handled for you.
 
 ### Reporting and cleanup
 

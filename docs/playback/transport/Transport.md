@@ -30,6 +30,7 @@ public:
   void set_master_muted(bool muted);
   [[nodiscard]] std::vector<TrackSnapshot> tracks() const;
   [[nodiscard]] TransportSnapshot snapshot();
+  [[nodiscard]] SignalSnapshot signal_levels();
   // Private song, buffering, output, and state fields omitted here.
 };
 ```
@@ -54,6 +55,7 @@ Implemented in `src/playback/transport/transport.cpp`.
 | `set_master_muted(muted)` | Mutes or unmutes the whole mix without changing its stored volume. |
 | `tracks()` | Returns track IDs, names, requested volumes, and mute and solo settings. |
 | `snapshot()` | Returns the current status, position, duration, and requested master settings. |
+| `signal_levels()` | Returns current track and output readings, or silence when playback is inactive. |
 
 ### Creating a transport
 
@@ -94,6 +96,10 @@ Call `set_track_solo(id, true)` to hear just one track, replacing any previous s
 Muted tracks stay silent even when soloed. Solo changes preserve requested volumes and mute flags, use the selected smoothing mode while playing, and settle before resuming from pause. Both solo APIs keep their selections through Stop, Seek, and replay. `tracks()` reports each track's requested `solo` state.
 
 `tracks()` returns copies of the current track information. `snapshot()` also checks for background failures and recognizes when the output has finished playing the song's final audio. It can therefore update the status to `ended`.
+
+### Reading signal levels
+
+Call `signal_levels()` on your control thread to get the latest complete 50 ms measurement window. You receive pre-fader and post-fader levels for every track, plus the combined output after master controls. Pause, Stop, and playback ending return zero levels immediately. Seeking and resuming discard readings from the previous playback run. See [Signal levels](SignalLevels.md) for the fields and an example.
 
 ### Master volume and mute
 
