@@ -10,7 +10,7 @@ After building the app, run:
 ./build/PlaySet --transport "/Tracks/Song/Stems"
 ```
 
-Replace the path with your stem folder. The song loads stopped, so you can adjust its settings before calling `play`. Audio uses your default output device when playback starts.
+Replace the path with your stem folder, or pass a saved `.plsong` file to restore its configuration. See [Song loading](SongLoading.md) for examples. The song loads stopped, so you can adjust its settings before calling `play`. Audio uses your default output device when playback starts.
 
 If you only want to check the stems without starting a transport, use `--inspect` with the same folder. To calculate their fingerprints, use [--fingerprint](Fingerprinting.md). Running the app without arguments prints `Hello PlaySet!` and exits.
 
@@ -34,6 +34,9 @@ Enter `help` whenever you want to see the available commands. Enter one command 
 | `stop` | Silence playback and return to the beginning. |
 | `seek <seconds>` | Move to a position without changing whether playback should be audible. |
 | `status` | See the current status, position, duration, and requested master settings. |
+| `open <path>` | Open a saved song configuration, stopped at the beginning. |
+| `save-as <path>` | Save the current song configuration and use that destination for later saves. |
+| `save` | Update the last successfully chosen destination. |
 | `help` | Show the command list again. |
 | `quit` | Leave the console and release the loaded song and output. |
 
@@ -49,7 +52,7 @@ Start with `tracks`. For example, you might see:
 2: Piano volume=1 mute=off solo=off
 ```
 
-Use those IDs in later commands. They start at `0` and stay the same through pauses, stops, seeks, and replay. Your folder's filenames determine the names and loaded order, so check the listing instead of assuming which ID belongs to an instrument.
+Use those IDs in later commands. They start at `0` and stay the same through pauses, stops, seeks, and replay. Filenames determine track names. Folder imports use filename order, while saved configurations use their stored track order. Check the listing instead of assuming which ID belongs to an instrument.
 
 The flags describe your requested settings. A live change may still be smoothing toward its target. A track with both mute and solo enabled remains silent once that mute has settled.
 
@@ -124,7 +127,7 @@ Your position should stay unchanged. When you resume with `play`, those tracks s
 
 ### Controlling the whole mix
 
-Each loaded song starts with master volume `1` and master mute off. To lower the whole mix, mute it, and change its stored volume while silent, enter:
+A song imported from a folder starts with master volume `1` and master mute off. Opening a saved configuration restores its master settings. To lower the whole mix, mute it, and change its stored volume while silent, enter:
 
 ```text
 master-volume 0.5
@@ -143,7 +146,11 @@ Enter `master-mute off` to unmute using `0.25`. These commands leave individual 
 
 Live master changes are smoothed. If you change the settings while paused, playback uses them immediately when you resume. Pause, Stop, Seek, and replay keep your master settings.
 
-The status line shows your requested settings, rather than the current signal level or progress through a fade. It appears after each successful command except `help` and `quit`.
+The status line shows your requested settings, rather than the current signal level or progress through a fade. It appears after each successful command except `help`, `quit`, `open`, `save`, and `save-as`. Open and Save commands print the file path instead.
+
+### Saving your settings
+
+For a folder import, use `save-as "Example Song.plsong"` for the first save, then `save` to update it after editing your settings. After opening a `.plsong`, `save` updates that file directly. Paths containing spaces need double quotes. See [Song saving](SongSaving.md) for examples, source checks, and what happens after a failed save.
 
 ## Invalid input
 
@@ -157,25 +164,31 @@ Track and master volumes must be finite and between `0` and `1`, and seek positi
 
 The console tests send commands through standard input and check the displayed track settings, transport state, and errors. Direct module tests check meter formatting against known rendered samples, clipping before limiting, pre-fader activity while tracks are silenced, and zero readings while inactive. They also check that errors use their own output stream, commands continue after a rejected request, and quitting leaves later input unread. Both use silent output, so you can run them without opening an audio device.
 
+`test/song_load_console_test.py` checks opening configurations, preserving IDs through edit/save/reload, and retaining the current song and destination after errors.
+
+`test/song_save_console_test.py` also checks saved JSON, repeated saves and IDs, quoted paths, failed destination changes, and source mismatches. Its playback-state checks use the same silent output.
+
 ## Calling the console from code
 
 Declared in `src/console/transport_console.hpp` and implemented in `src/console/transport_console.cpp`:
 
 ```cpp
-void run_transport_console(Transport &transport, std::istream &commands,
-                           std::ostream &output, std::ostream &errors);
+void run_transport_console(std::unique_ptr<Transport> &transport,
+                           std::istream &commands, std::ostream &output, std::ostream &errors);
+void run_transport_console(const std::filesystem::path &source,
+                           std::istream &commands, std::ostream &output, std::ostream &errors);
 ```
 
-You supply a loaded transport, a stream to read commands from, and two streams for normal output and errors. For a terminal session, call:
+You can supply an owned transport through its `std::unique_ptr`, or pass a source folder or `.plsong` path and let the console prepare it. Both overloads use the streams you pass for commands, normal output, and errors:
 
 ```cpp
-playset::run_transport_console(transport, std::cin, std::cout, std::cerr);
+playset::run_transport_console(source, std::cin, std::cout, std::cerr);
 ```
 
-You can supply string streams instead when you want to send a prepared sequence of commands and inspect the replies in a test. The console uses the streams you pass; it does not read from or write to the terminal directly.
+You can supply string streams instead when you want to send a prepared sequence of commands and inspect the replies in a test. The console uses those streams; it does not read from or write to the terminal directly.
 
-The function prints help, reads one command at a time, and returns when you enter `quit` or reach the end of the input. A rejected command writes an error and lets you continue. Other commands report the current transport status, except `help`, which prints the command list.
+The function prints help, reads one command at a time, and returns when you enter `quit` or reach the end of the input. A rejected command writes an error and lets you continue. `help` prints the command list, Open and Save commands print their file paths, and other successful commands report the current transport status.
 
-Your transport stays owned by the caller. Returning from the console does not reset its settings or stop playback. Keep both the transport and streams alive throughout the call, and run it on the transport's control thread.
+When you supply a transport pointer, a successful Open replaces that pointer with the newly loaded transport. A failed Open leaves it unchanged. Returning from this overload does not reset settings or stop playback. The pointer must initially hold a loaded transport; keep it and your streams alive throughout the call, and use the transport's control thread. The path overload owns its transport and releases it when the console returns. Its startup failures throw to the caller.
 
-`main.cpp` handles startup arguments, loads the stems, and creates the transport before calling the console. The console handles command parsing and display; the playback modules handle audio, validation of track settings, and smoothing. The `PlaySet::Console` build target depends on `PlaySet::Playback`, so playback can also be used without the console.
+`main.cpp` handles startup arguments and chooses the console or inspection commands. The console handles command parsing and display; playback handles audio, track settings, and smoothing. The songs module handles configuration capture, reading, verification, restoration, and saving. The console keeps its capture object and destination for the current song during one invocation, then releases them when it returns. Playback and the song file APIs can also be used without the console.

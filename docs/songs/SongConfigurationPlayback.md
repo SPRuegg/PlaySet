@@ -1,0 +1,70 @@
+# Restoring a song configuration
+
+`restore_song_configuration()` prepares and verifies a saved song's stems, then returns a new transport with its mixer settings restored. Playback starts stopped at the beginning, so you decide when to press Play.
+
+## Definition
+
+Declared in `src/songs/song_configuration_playback.hpp`:
+
+```cpp
+[[nodiscard]] std::unique_ptr<Transport> restore_song_configuration(
+    const SongConfiguration &song,
+    Transport::OutputFactory output = make_audio_output,
+    VolumeSmoothing smoothing = VolumeSmoothing::exponential);
+```
+
+Link your target to `PlaySet::SongPlayback`. This adapter connects the song format to playback; `PlaySet::Songs` still lets you read and save configuration data without creating a transport.
+
+## Loading a saved configuration
+
+```cpp
+#include "songs/song_file.hpp"
+#include "songs/song_configuration_playback.hpp"
+
+const auto configuration = playset::read_song_configuration(file);
+auto transport = playset::restore_song_configuration(configuration);
+```
+
+Reading checks the document first. Restoration then resolves `stemFolder` and opens the audio directly inside that folder using [prepare_stems()](../audio/loading/PreparedSong.md#example). Every saved track must be present, and the folder's WAV or M4A track list must match the configuration. Unrelated files with other extensions are ignored.
+
+The normal source requirements still apply: use WAV or M4A throughout the folder, with matching sample rates and mono or stereo sources. Playback keeps the original sample rate and uses the longest stem's duration. It does not resample the sources to a fixed rate.
+
+A folder symlink is accepted after resolving it. Each track must resolve to its own saved filename directly inside that canonical folder. A file link that points elsewhere or gives an existing source a second name is rejected.
+
+## Checking the audio
+
+Restoration calculates the collection fingerprint and compares it with the saved value. It also checks each included track's individual fingerprint against the file assigned to that track. This second check matters when two filenames have been swapped: the collection can still match, but the saved settings would otherwise follow the wrong audio.
+
+Separate files containing identical audio keep their separate settings. Click and guide references follow the [reference exclusion rules](../audio/fingerprinting/StemCollection.md#reference-tracks). Their fingerprint stays `null`, so you can replace their audio without changing the musical collection's identity. They must still exist and meet the source requirements before the song can load.
+
+Before preparing playback, restoration records every source's file identity, size, and modification and change timestamps, including reference files. It checks those values again after fingerprinting and after output setup. If a source changes or is replaced along the way, loading fails instead of approving a fingerprint for different audio than the playback readers opened.
+
+These checks have the same [sampling limits](../audio/fingerprinting/StemFingerprint.md#cost-and-limits) as fingerprint inspection. They identify sampled content rather than proving every byte is unchanged. Successful verification is not a continuous check on files during playback.
+
+## Restoring the mixer
+
+The transport's track order follows the configuration's track array, even when that order differs from filename sorting. Each source receives its own saved volume, mute, and solo state. Multiple saved solos are restored together, and a muted track stays muted even if it is also soloed.
+
+Master volume and mute are restored too. Requested levels are kept separately from mute, including zero volume and the stored level of a muted track. The output applies these settings before playback begins. Live edits then use exponential smoothing by default; you can pass `VolumeSmoothing::linear` when constructing the restored transport if you need that strategy instead.
+
+The transport uses numeric track IDs in this restored order. The persistent song and track IDs remain in your configuration; restoration does not rename, regenerate, or modify them. Keep that configuration when you need its saved identity.
+
+## Keeping the current song on failure
+
+```cpp
+current = playset::restore_song_configuration(configuration);
+```
+
+If `current` is a `std::unique_ptr<Transport>`, this assignment replaces it only after restoration returns successfully. Invalid settings, unavailable folders, missing or invalid stems, fingerprint mismatches, and output initialization failures throw before the assignment takes place. Your current transport keeps its settings and playback position and can continue playing.
+
+Source validation and fingerprint checks finish before the new output is created. A failed attempt returns no partial transport and does not write or delete any files. Restoration itself never calls Play or changes a transport you already own.
+
+Call this function on your control thread, outside the audio callback. It performs blocking file access, fingerprint calculations, initial buffering, and output setup. You can provide an output factory for a different playback output or for silent testing.
+
+## Tests
+
+`test/song_playback_test.cpp` uses synthetic WAV, AAC, and ALAC sources with silent output. It checks saved-file round trips, track order, duplicate audio, requested mixer settings, additive solos, master mute, and the first rendered levels. It also checks reference replacements, relocated sources, folder aliases, invalid audio, missing files, extra stems, sample-rate mismatches, swapped filenames, fingerprint mismatches, and output failures.
+
+Failure checks keep an existing transport playing and verify that its position, settings, and output remain intact. These tests do not open an audio device.
+
+`test/song_source_change_test.cpp` replaces a file after its playback reader opens, before fingerprinting starts. The replacement matches the saved fingerprint, but the load must still fail because the reader holds the earlier file. The test controls that preparation boundary without adding a hook to the public API.

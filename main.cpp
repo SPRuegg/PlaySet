@@ -1,11 +1,11 @@
 #include "console/fingerprint_console.hpp"
 #include "console/transport_console.hpp"
-#include "playback/transport/transport.hpp"
+#include "audio/loading/stem_loader.hpp"
 
 #include <exception>
+#include <filesystem>
 #include <iostream>
 #include <string_view>
-#include <utility>
 
 int main(int argc, char* argv[]) {
     if (argc == 1) {
@@ -14,12 +14,17 @@ int main(int argc, char* argv[]) {
     }
     const auto command = std::string_view(argv[1]);
     if (argc != 3 || (command != "--inspect" && command != "--transport" && command != "--fingerprint")) {
-        std::cerr << "Usage: PlaySet --inspect|--transport|--fingerprint <stem-folder>\n";
+        std::cerr << "Usage: PlaySet --inspect|--fingerprint <stem-folder>\n"
+                     "       PlaySet --transport <stem-folder|song.plsong>\n";
         return 1;
     }
     try {
         if (command == "--fingerprint") {
             playset::inspect_stem_fingerprints(argv[2], std::cout);
+            return 0;
+        }
+        if (command == "--transport") {
+            playset::run_transport_console(std::filesystem::path(argv[2]), std::cin, std::cout, std::cerr);
             return 0;
         }
         auto song = playset::prepare_stems(argv[2]);
@@ -29,10 +34,6 @@ int main(int argc, char* argv[]) {
             const auto& info = stem.info();
             std::cout << info.path.filename().string() << ": " << info.channels << " channels, "
                       << info.sample_rate << " Hz, " << info.frames << " source frames\n";
-        }
-        if (command == "--transport") {
-            playset::Transport transport(std::move(song));
-            playset::run_transport_console(transport, std::cin, std::cout, std::cerr);
         }
     } catch (const std::exception& error) {
         std::cerr << "PlaySet: " << error.what() << '\n';
