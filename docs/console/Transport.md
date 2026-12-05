@@ -21,6 +21,7 @@ Enter `help` whenever you want to see the available commands. Enter one command 
 | Command | What you can do |
 | --- | --- |
 | `tracks` | See each track's ID, name, requested volume, mute state, and solo state. |
+| `meters` | Inspect stereo pre-fader, post-fader, and output peak/RMS levels, plus output clipping. |
 | `volume <id> <0..1>` | Set one track's requested volume. |
 | `mute <id> <on\|off>` | Mute or unmute one track. |
 | `mutes <id>... <on\|off>` | Mute or unmute several selected tracks together. |
@@ -54,6 +55,26 @@ Start with `tracks`. For example, you might see:
 Use those IDs in later commands. They start at `0` and stay the same through pauses, stops, seeks, and replay. Filenames determine track names. Folder imports use filename order, while saved configurations use their stored track order. Check the listing instead of assuming which ID belongs to an instrument.
 
 The flags describe your requested settings. A live change may still be smoothing toward its target. A track with both mute and solo enabled remains silent once that mute has settled.
+
+### Inspecting signal levels
+
+Enter `meters` to print one snapshot of the current signal. You can repeat it whenever you want another reading; it does not start playback, change settings, or consume the reading.
+
+For a single mono track playing at a constant amplitude of `0.25`, you might see:
+
+```text
+meters: generation=1 frames=2400 source=[0, 2400)
+track 0: pre-fader peak=[0.25, 0.25] rms=[0.25, 0.25] post-fader peak=[0.25, 0.25] rms=[0.25, 0.25]
+output: peak=[0.25, 0.25] rms=[0.25, 0.25] clipped-samples=0
+```
+
+Each pair is `[left, right]`. Track numbers match the IDs from `tracks`. Peak shows the largest absolute sample amplitude; RMS describes the signal across the measured window. These are linear amplitudes, not decibels, and the console rounds them for display.
+
+Pre-fader readings let you see the source even when volume, mute, or solo silences that track. Post-fader readings show its contribution after those controls. Output readings include master controls and are measured before limiting, so a value above `1` remains visible. `clipped-samples` counts channel samples beyond the output range in that window, not the accumulated playback total.
+
+A full window covers 50 ms at your song's sample rate. `frames` gives its measured frame count, and `source` gives its starting and exclusive ending source frames. A new `generation` identifies a seek or playback restart. Readings describe rendered audio; your audio device can add some delay before you hear it.
+
+Paused, stopped, and ended playback show zeros. You also see zeros before the first window is ready or during an underrun. A shorter final window can appear near the song's end. Entering `meters` prints once rather than starting a continuously refreshing display, so repeating it slowly can miss brief peaks. See [Signal levels](../playback/transport/SignalLevels.md) for the underlying API.
 
 ### Changing volume and mute
 
@@ -141,7 +162,7 @@ Track and master volumes must be finite and between `0` and `1`, and seek positi
 
 ## Testing
 
-The console tests send commands through standard input and check the displayed track settings, transport state, and errors. Direct module tests also check that errors use their own output stream, commands continue after a rejected request, and quitting leaves later input unread. Both use silent output, so you can run them without opening an audio device.
+The console tests send commands through standard input and check the displayed track settings, transport state, and errors. Direct module tests check meter formatting against known rendered samples, clipping before limiting, pre-fader activity while tracks are silenced, and zero readings while inactive. They also check that errors use their own output stream, commands continue after a rejected request, and quitting leaves later input unread. Both use silent output, so you can run them without opening an audio device.
 
 `test/song_load_console_test.py` checks opening configurations, preserving IDs through edit/save/reload, and retaining the current song and destination after errors.
 

@@ -53,7 +53,7 @@ def create_song(folder):
 
 def startup(folder):
     _, file, song = create_song(folder)
-    output, errors = run(file, "tracks\nstatus\nvolume 1 0.625\nsave\nquit\n", folder)
+    output, errors = run(file, "tracks\nmeters\nstatus\nvolume 1 0.625\nsave\nquit\n", folder)
     require(not errors and 'Opened ' in output and output.count("Saved ") == 1,
             "Startup loading or save-back failed: " + errors)
     require("0: Guide volume=0 mute=off solo=off" in output and
@@ -62,6 +62,10 @@ def startup(folder):
             "Startup did not restore track order and independent mixer settings")
     require("stopped: 0 / 1 seconds; master-volume=0.375 master-mute=on" in output,
             "Startup did not restore master settings into stopped playback")
+    require("frames=0 source=[0, 0)" in output and
+            "track 2: pre-fader peak=[0, 0] rms=[0, 0] post-fader peak=[0, 0] rms=[0, 0]" in output and
+            "output: peak=[0, 0] rms=[0, 0] clipped-samples=0" in output,
+            "Loaded configuration did not expose stopped meters for every restored track")
     updated = read(file)
     expected = json.loads(json.dumps(song))
     expected["tracks"][1]["volume"] = 0.625
@@ -78,13 +82,15 @@ def opening(folder):
     invalid.write_text("not json")
     output, errors = run(stems, (
         f"save-as {quote(baseline)}\nopen missing.plsong\nvolume 0 0.5\nsave\n"
-        f"open {quote(file)}\ntracks\nvolume 1 0.25\nopen {quote(invalid)}\nsave\n"
+        f"open {quote(file)}\ntracks\nmeters\nvolume 1 0.25\nopen {quote(invalid)}\nsave\n"
         f"save-as {quote(copy)}\nvolume 2 0.875\nsave\nquit\n"
     ), folder)
     require(errors.count("PlaySet:") == 2 and output.count("Opened ") == 1,
             "Failed opens did not report errors and continue: " + errors)
     require(read(baseline)["id"] != song["id"] and read(baseline)["tracks"][0]["volume"] == 0.5,
             "A failed open lost the original capture or save destination")
+    require(output.count("meters: generation=0 frames=0 source=[0, 0)") == 1,
+            "Opening a configuration retained readings from the previous transport")
     saved, copied = read(file), read(copy)
     require(saved["id"] == copied["id"] == song["id"] and
             [track["id"] for track in copied["tracks"]] == [track["id"] for track in song["tracks"]],

@@ -1,6 +1,7 @@
 #pragma once
 
 #include "stem_block_queue.hpp"
+#include "playback/metering/signal_meter.hpp"
 
 #include <array>
 #include <atomic>
@@ -35,6 +36,12 @@ public:
   std::size_t render(std::span<float> output) noexcept;
   // Audio consumer only, while silent or immediately before resuming.
   void settle_volumes() noexcept;
+  // Audio consumer only: discard partial measurements and publish silence.
+  void silence_signals() noexcept;
+  // Control thread: invalidate prior readings without touching audio-owned state.
+  void invalidate_signal_levels() noexcept;
+  [[nodiscard]] std::uint64_t signal_generation() const noexcept;
+  [[nodiscard]] bool try_read_signal_levels(SignalSnapshot &snapshot) const noexcept;
   [[nodiscard]] bool exhausted() const noexcept;
   [[nodiscard]] PlaybackReport report() const noexcept;
   void rethrow_if_failed() const;
@@ -47,10 +54,13 @@ private:
     std::int64_t origin = 0;
   };
   void produce(std::stop_token stop) noexcept;
+  void update_signal_generation() noexcept;
   PreparedSong song_;
   std::array<std::unique_ptr<Bank>, 2> banks_;
   std::shared_ptr<MixerControls> volumes_;
   std::unique_ptr<VolumeSmoother> volume_smoother_;
+  std::unique_ptr<SignalMeter> signals_;
+  std::atomic<std::uint64_t> signal_generation_{0};
   std::exception_ptr error_;
   bool stalled_ = false;
   std::atomic<unsigned> active_bank_{0};

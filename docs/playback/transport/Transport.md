@@ -31,6 +31,7 @@ public:
   [[nodiscard]] std::vector<TrackSnapshot> tracks() const;
   [[nodiscard]] std::span<const StemInfo> stems() const noexcept;
   [[nodiscard]] TransportSnapshot snapshot();
+  [[nodiscard]] SignalSnapshot signal_levels();
   // Private song, buffering, output, and state fields omitted here.
 };
 ```
@@ -56,6 +57,7 @@ Implemented in `src/playback/transport/transport.cpp`.
 | `tracks()` | Returns track IDs, names, requested volumes, and mute and solo settings. |
 | `stems()` | Gives you read-only source information in loaded track order. |
 | `snapshot()` | Returns the current status, position, duration, and requested master settings. |
+| `signal_levels()` | Returns current track and output readings, or silence when playback is inactive. |
 
 ### Creating a transport
 
@@ -98,6 +100,10 @@ Muted tracks stay silent even when soloed. Solo changes preserve requested volum
 `tracks()` returns copies of the current track information. `snapshot()` also checks for background failures and recognizes when the output has finished playing the song's final audio. It can therefore update the status to `ended`.
 
 Use `stems()` when you need the source paths and audio attributes behind those tracks. Its entries follow track ID order, so entry `0` belongs to track `0`. You receive a read-only view of the stored [StemInfo](../../audio/loading/StemInfo.md) values, without reopening files or moving a reader. Keep the transport alive while using that view. The information describes the sources when loaded; it does not recheck files on disk.
+
+### Reading signal levels
+
+Call `signal_levels()` on your control thread to get the latest complete 50 ms measurement window. You receive pre-fader and post-fader levels for every track, plus the combined output after master controls. Pause, Stop, and playback ending return zero levels immediately. Seeking and resuming discard readings from the previous playback run. See [Signal levels](SignalLevels.md) for the fields and an example.
 
 ### Master volume and mute
 

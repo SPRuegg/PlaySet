@@ -38,18 +38,21 @@ void Transport::play() {
   if (state.status == TransportStatus::playing) return;
   if (state.status == TransportStatus::ended || state.position_seconds == state.duration_seconds)
     output_->seek(0);
+  playback_->invalidate_signal_levels();
   output_->play();
   status_ = TransportStatus::playing;
 }
 void Transport::pause() {
   if (snapshot().status != TransportStatus::playing) return;
   output_->pause();
+  playback_->invalidate_signal_levels();
   status_ = TransportStatus::paused;
 }
 void Transport::stop() {
   output_->pause();
   status_ = TransportStatus::paused;
   output_->seek(0);
+  playback_->invalidate_signal_levels();
   status_ = TransportStatus::stopped;
 }
 void Transport::seek(double seconds) {
@@ -66,8 +69,26 @@ void Transport::seek(double seconds) {
     status = TransportStatus::paused;
   }
   output_->seek(frame);
+  playback_->invalidate_signal_levels();
   status_ = frame == total_frames_ && status == TransportStatus::playing
                 ? TransportStatus::ended : status;
+}
+
+SignalSnapshot Transport::signal_levels() {
+  const auto state = snapshot();
+  const auto generation = playback_->signal_generation();
+  if (state.status == TransportStatus::playing) {
+    SignalSnapshot candidate;
+    if (playback_->try_read_signal_levels(candidate)) latest_signals_ = candidate;
+    if (latest_signals_.generation == generation && latest_signals_.readings.track_count == stems_.size())
+      return latest_signals_;
+  }
+  SignalSnapshot silent;
+  silent.readings.track_count = stems_.size();
+  silent.generation = generation;
+  silent.first_frame = silent.end_frame = state.status == TransportStatus::ended
+      ? total_frames_ : std::min(total_frames_, output_->position_frames());
+  return silent;
 }
 
 void Transport::set_track_volume(TrackId id, double volume) {

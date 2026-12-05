@@ -45,7 +45,7 @@ def main():
             "\nhelp\nvolume 0 0.5\nmute 0 on\nmutes 0 1 on\nmute 0 off\n"
             "solo 0 on\nsoli 1 on\nsolo 0 off\nplay\npause\nseek 0.25\n"
             "master-volume 0.5\nmaster-mute on\nmaster-volume 0.25\n"
-            "master-mute off\nstatus\ntracks\nquit\nvolume 0 1\n"
+            "master-mute off\nstatus\ntracks\nmeters\nquit\nvolume 0 1\n"
         )
         output, errors = run_console(sys.argv[1], folder, commands)
         require(not errors, f"Valid commands failed: {errors}")
@@ -59,13 +59,21 @@ def main():
         require("paused: 0.25 / 1 seconds; master-volume=0.25 master-mute=off" in output,
                 "Master settings were not displayed after unmuting")
 
+        require("tracks, meters, volume" in output, "Help is missing meter inspection")
+        require("frames=0 source=[12000, 12000)" in output,
+                "Paused meters did not retain the seek position")
+        require("track 0: pre-fader peak=[0, 0] rms=[0, 0] post-fader peak=[0, 0] rms=[0, 0]" in output,
+                "Paused track meters were not silent")
+        require("output: peak=[0, 0] rms=[0, 0] clipped-samples=0" in output,
+                "Paused output meters were not silent")
+
         baseline = ("volume 0 0.5\nmute 1 on\nsolo 1 on\nseek 0.25\n"
                     "master-volume 0.5\nmaster-mute on\n")
         invalid_commands = [
             "mute 0", "mute 0 maybe", "solo 0 on extra", "mute -1 on", "mute 1x on",
             "mute 184467440737095516160 on", "mutes on", "mutes 0 99 on",
             "soli 0 99 on", "soli 0 -1 on", "soli 0 maybe", "volume 0 0.5x",
-            "volume 0 2", "seek 1x", "seek 5", "tracks extra", "play extra",
+            "volume 0 2", "seek 1x", "seek 5", "tracks extra", "meters extra", "play extra",
             "quit extra", "unknown", "soli " + "0 " * 257 + "on",
             "master-volume", "master-volume -0.1", "master-volume 1.1",
             "master-volume 0.25x", "master-volume 0.25 extra", "master-volume nan",

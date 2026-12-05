@@ -33,13 +33,18 @@ bool parse_enabled(std::string_view text) {
   if (text != "on" && text != "off") throw std::invalid_argument("Choose on or off.");
   return text == "on";
 }
+void write_levels(std::ostream &output, const StereoSignalLevels &levels) {
+  output << "peak=[" << levels[0].peak << ", " << levels[1].peak
+         << "] rms=[" << levels[0].rms << ", " << levels[1].rms << ']';
+}
+
 void run_commands(std::unique_ptr<Transport> &current, std::istream &commands,
                   std::ostream &output, std::ostream &errors,
                   std::unique_ptr<SongConfigurationCapture> capture = nullptr,
                   std::optional<std::filesystem::path> destination = std::nullopt) {
   if (!current) throw std::invalid_argument("The console requires a loaded transport.");
   const char *help =
-      "Commands: play, pause, stop, seek <seconds>, tracks, volume <track-id> <0..1>, status, help, quit\n"
+      "Commands: play, pause, stop, seek <seconds>, tracks, meters, volume <track-id> <0..1>, status, help, quit\n"
       "  mute <track-id> <on|off>\n"
       "  mutes <track-id>... <on|off>\n"
       "  solo <track-id> <on|off> (exclusive when enabled)\n"
@@ -139,6 +144,23 @@ void run_commands(std::unique_ptr<Transport> &current, std::istream &commands,
           output << track.id << ": " << track.name << " volume=" << track.volume
                  << " mute=" << (track.muted ? "on" : "off")
                  << " solo=" << (track.solo ? "on" : "off") << '\n';
+      } else if (action == "meters") {
+        if (input >> extra) throw std::invalid_argument("Unexpected argument.");
+        const auto signals = transport.signal_levels();
+        output << "meters: generation=" << signals.generation
+               << " frames=" << signals.readings.frames
+               << " source=[" << signals.first_frame << ", " << signals.end_frame << ")\n";
+        for (TrackId id = 0; id < signals.readings.track_count; ++id) {
+          const auto &track = signals.readings.tracks[id];
+          output << "track " << id << ": pre-fader ";
+          write_levels(output, track.pre_fader);
+          output << " post-fader ";
+          write_levels(output, track.post_fader);
+          output << '\n';
+        }
+        output << "output: ";
+        write_levels(output, signals.readings.output);
+        output << " clipped-samples=" << signals.readings.clipped_samples << '\n';
       } else if (action == "seek") {
         double seconds;
         if (!(input >> seconds) || input >> extra)
