@@ -10,6 +10,5 @@ struct ContentView: View {
                 .foregroundStyle(.secondary)
         }
         .padding(32)
-        .frame(minWidth: 480, maxWidth: .infinity, minHeight: 320, maxHeight: .infinity)
     }
 }
