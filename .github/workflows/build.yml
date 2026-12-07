@@ -27,13 +27,19 @@ jobs:
         run: |
           xcodebuild -version
           xcrun clang++ --version
+          xcrun swiftc --version
       - name: Configure
         run: >-
           cmake -S . -B build
           -DCMAKE_BUILD_TYPE=${{ matrix.build_type }}
           -DBUILD_TESTING=ON
+          -DPLAYSET_BUILD_MACOS_APP=ON
           -DCMAKE_COMPILE_WARNING_AS_ERROR=ON
-      - name: Build
+      - name: Build console
+        run: cmake --build build --target PlaySet --parallel
+      - name: Build macOS app
+        run: cmake --build build --target PlaySetApp --parallel
+      - name: Build tests
         run: cmake --build build --parallel
       - name: Test
         run: ctest --test-dir build --output-on-failure --no-tests=error
