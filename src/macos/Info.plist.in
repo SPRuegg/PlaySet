@@ -8,6 +8,8 @@
     <string>@PLAYSET_MACOS_APP_NAME@</string>
     <key>CFBundleExecutable</key>
     <string>@PLAYSET_MACOS_APP_NAME@</string>
+    <key>CFBundleIconFile</key>
+    <string>AppIcon.icns</string>
     <key>CFBundleIdentifier</key>
     <string>@PLAYSET_MACOS_BUNDLE_IDENTIFIER@</string>
     <key>CFBundleInfoDictionaryVersion</key>
