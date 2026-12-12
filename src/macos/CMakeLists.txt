@@ -68,6 +68,7 @@ set(PLAYSET_APP_CONTENTS "${PLAYSET_APP_BUNDLE}/Contents")
 set(PLAYSET_APP_EXECUTABLE "${PLAYSET_APP_CONTENTS}/MacOS/${PLAYSET_MACOS_APP_NAME}")
 set(PLAYSET_APP_PLIST "${PLAYSET_APP_CONTENTS}/Info.plist")
 set(PLAYSET_APP_PKGINFO "${PLAYSET_APP_CONTENTS}/PkgInfo")
+set(PLAYSET_APP_ICON "${PLAYSET_APP_CONTENTS}/Resources/AppIcon.icns")
 
 set(PLAYSET_CONFIGURED_PLIST "${CMAKE_CURRENT_BINARY_DIR}/Info.plist")
 configure_file(
@@ -115,7 +116,9 @@ add_custom_command(
     "${PLAYSET_APP_EXECUTABLE}"
     "${PLAYSET_APP_PLIST}"
     "${PLAYSET_APP_PKGINFO}"
+    "${PLAYSET_APP_ICON}"
   COMMAND "${CMAKE_COMMAND}" -E make_directory "${PLAYSET_APP_CONTENTS}/MacOS"
+  COMMAND "${CMAKE_COMMAND}" -E make_directory "${PLAYSET_APP_CONTENTS}/Resources"
   COMMAND "${CMAKE_COMMAND}" -E rm -f "${PLAYSET_APP_EXECUTABLE}"
   COMMAND "${SWIFTC_EXECUTABLE}"
     ${PLAYSET_SWIFTC_FLAGS}
@@ -127,6 +130,9 @@ add_custom_command(
   COMMAND "${CMAKE_COMMAND}" -E copy_if_different
     "${PLAYSET_CONFIGURED_PKGINFO}"
     "${PLAYSET_APP_PKGINFO}"
+  COMMAND "${CMAKE_COMMAND}" -E copy_if_different
+    "${CMAKE_CURRENT_SOURCE_DIR}/Resources/AppIcon.icns"
+    "${PLAYSET_APP_ICON}"
   COMMAND "${CODESIGN_EXECUTABLE}"
     --force
     --sign -
@@ -137,6 +143,7 @@ add_custom_command(
     "${PLAYSET_CONFIGURED_PLIST}"
     "${PLAYSET_CONFIGURED_PKGINFO}"
     "${PLAYSET_SWIFTC_CONFIG_STAMP}"
+    "${CMAKE_CURRENT_SOURCE_DIR}/Resources/AppIcon.icns"
   COMMENT "Building macOS application bundle ${PLAYSET_MACOS_APP_NAME}.app"
   VERBATIM
   COMMAND_EXPAND_LISTS
@@ -147,6 +154,7 @@ add_custom_target(PlaySetApp ALL
     "${PLAYSET_APP_EXECUTABLE}"
     "${PLAYSET_APP_PLIST}"
     "${PLAYSET_APP_PKGINFO}"
+    "${PLAYSET_APP_ICON}"
 )
 
 set_target_properties(PlaySetApp PROPERTIES
