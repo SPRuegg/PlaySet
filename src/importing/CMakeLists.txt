@@ -1,0 +1,10 @@
+find_package(LibXml2 REQUIRED)
+find_package(ZLIB REQUIRED)
+
+add_library(playset_importing STATIC ableton/ableton_document.cpp)
+add_library(PlaySet::Importing ALIAS playset_importing)
+target_include_directories(playset_importing PUBLIC "${PROJECT_SOURCE_DIR}/src")
+target_compile_features(playset_importing PUBLIC cxx_std_20)
+set_target_properties(playset_importing PROPERTIES CXX_EXTENSIONS OFF)
+target_compile_options(playset_importing PRIVATE -Wall -Wextra -Wpedantic)
+target_link_libraries(playset_importing PUBLIC LibXml2::LibXml2 PRIVATE ZLIB::ZLIB)

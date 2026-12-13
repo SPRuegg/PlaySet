@@ -1,0 +1,11 @@
+find_package(ZLIB REQUIRED)
+
+add_executable(ableton_document_test ableton_document_test.cpp)
+target_include_directories(ableton_document_test PRIVATE "${PROJECT_SOURCE_DIR}/test")
+target_link_libraries(ableton_document_test PRIVATE PlaySet::Importing ZLIB::ZLIB)
+set_target_properties(ableton_document_test PROPERTIES CXX_EXTENSIONS OFF)
+target_compile_options(ableton_document_test PRIVATE -Wall -Wextra -Wpedantic)
+foreach(case IN ITEMS documents malformed limits files)
+  add_test(NAME importing.ableton_document_${case} COMMAND ableton_document_test "${case}")
+  set_tests_properties(importing.ableton_document_${case} PROPERTIES TIMEOUT 15)
+endforeach()

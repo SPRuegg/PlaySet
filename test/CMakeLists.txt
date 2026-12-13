@@ -7,6 +7,7 @@ add_test(
 set_tests_properties(playset.startup PROPERTIES TIMEOUT 10)
 
 find_package(Python3 REQUIRED COMPONENTS Interpreter)
+add_subdirectory(importing)
 add_executable(song_reader_test song_reader_test.cpp)
 target_link_libraries(song_reader_test PRIVATE PlaySet::Songs nlohmann_json::nlohmann_json)
 set_target_properties(song_reader_test PROPERTIES CXX_EXTENSIONS OFF)
