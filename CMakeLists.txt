@@ -18,6 +18,13 @@ else()
     target_compile_options(PlaySet PRIVATE -Wall -Wextra -Wpedantic)
 endif()
 
+if(APPLE)
+    option(PLAYSET_BUILD_MACOS_APP "Build the native macOS SwiftUI application" ON)
+    if(PLAYSET_BUILD_MACOS_APP)
+        add_subdirectory(src/macos)
+    endif()
+endif()
+
 include(CTest)
 if(BUILD_TESTING)
     add_subdirectory(test)
