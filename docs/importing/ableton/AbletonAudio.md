@@ -23,6 +23,8 @@ You receive these values:
 
 The source readers start at frame zero. Their original sample rate is preserved, and the prepared song's duration follows its longest source file. The arrangement start remains separate so timing can later be aligned with the start of playback.
 
+Pass the audio range to [AbletonTiming](AbletonTiming.md) to obtain tempo and time-signature maps aligned with that start.
+
 ## Finding source files
 
 An absolute `FileRef/Path` is used when present. If it is missing or empty, the importer accepts a relative path based on the directory containing the selected set. This includes path strings and the older directory-element layout, with relative path types `1` and `3`.

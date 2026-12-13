@@ -5,6 +5,8 @@ add_library(playset_importing STATIC
   ableton/ableton_document.cpp
   ableton/ableton_xml.cpp
   ableton/ableton_audio.cpp
+  ableton/ableton_timing.cpp
+  timing/tempo_map.cpp
 )
 add_library(PlaySet::Importing ALIAS playset_importing)
 target_include_directories(playset_importing PUBLIC "${PROJECT_SOURCE_DIR}/src")
