@@ -1,10 +1,10 @@
 #include "ableton_xml.hpp"
 
-#include <charconv>
 #include <cmath>
+#include <locale>
 #include <memory>
+#include <sstream>
 #include <stdexcept>
-#include <system_error>
 
 namespace playset::detail {
 
@@ -38,9 +38,13 @@ std::string xml_attribute(const xmlNode &node, const char *name) {
 
 double xml_number(const xmlNode &node, const char *name) {
   const auto value = xml_attribute(node, name);
+  std::istringstream input(value);
+  input.imbue(std::locale::classic());
   double number = 0;
-  const auto result = std::from_chars(value.data(), value.data() + value.size(), number);
-  if (result.ec != std::errc{} || result.ptr != value.data() + value.size() || !std::isfinite(number))
+  if (value.empty() || value.front() == '+' ||
+      value.find_first_not_of("0123456789.eE+-") != std::string::npos ||
+      !(input >> std::noskipws >> number) ||
+      input.peek() != std::char_traits<char>::eof() || !std::isfinite(number))
     throw std::invalid_argument(std::string("Invalid Ableton number: ") + name);
   return number;
 }

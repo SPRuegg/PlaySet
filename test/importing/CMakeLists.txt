@@ -33,7 +33,7 @@ target_include_directories(ableton_timing_test PRIVATE "${PROJECT_SOURCE_DIR}/te
 target_link_libraries(ableton_timing_test PRIVATE PlaySet::Importing)
 set_target_properties(ableton_timing_test PROPERTIES CXX_EXTENSIONS OFF)
 target_compile_options(ableton_timing_test PRIVATE -Wall -Wextra -Wpedantic)
-foreach(case IN ITEMS manual automation targets invalid)
+foreach(case IN ITEMS manual automation targets invalid locale)
   add_test(NAME importing.ableton_timing_${case} COMMAND ableton_timing_test "${case}")
   set_tests_properties(importing.ableton_timing_${case} PROPERTIES TIMEOUT 15)
 endforeach()

@@ -6,6 +6,7 @@
 #include <fstream>
 #include <iostream>
 #include <limits>
+#include <locale>
 #include <stdexcept>
 #include <string>
 #include <string_view>
@@ -75,6 +76,24 @@ void manual_timing() {
   const auto meters = read_master(manual("68", "303"));
   require(meters.song.time_signatures.front().numerator == 7 &&
       meters.song.time_signatures.front().denominator == 8, "7/8 was decoded incorrectly");
+  near(read_master(manual("1.2e2")).song.tempo_map.front().bpm, 120);
+}
+
+class CommaPunctuation : public std::numpunct<char> {
+  char do_decimal_point() const override { return ','; }
+};
+
+void locale_independence() {
+  const auto original = std::locale();
+  std::locale::global(std::locale(original, new CommaPunctuation));
+  try {
+    near(read_master(manual("120.5")).song.tempo_map.front().bpm, 120.5);
+    rejects([&] { (void)read_master(manual("120,5")); });
+  } catch (...) {
+    std::locale::global(original);
+    throw;
+  }
+  std::locale::global(original);
 }
 
 void automation() {
@@ -137,7 +156,8 @@ void targets() {
 }
 
 void invalid() {
-  for (const auto value : {"0", "-1", "nan", "inf", "120junk"})
+  for (const auto value : {"0", "-1", "nan", "inf", "120junk", " 120", "120 ",
+      "+120", "0x1p2", "1,5", "1e9999"})
     rejects([&] { (void)read_master(manual(value)); });
   for (const auto value : {"-1", "495", "2.5", "nan"})
     rejects([&] { (void)read_master(manual("120", value)); });
@@ -168,6 +188,7 @@ int main(int argc, char **argv) {
     if (argc != 2) throw std::invalid_argument("Choose a timing test case");
     const std::string_view name = argv[1];
     if (name == "manual") manual_timing();
+    else if (name == "locale") locale_independence();
     else if (name == "automation") automation();
     else if (name == "targets") targets();
     else if (name == "invalid") invalid();
