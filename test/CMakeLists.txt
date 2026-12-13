@@ -208,7 +208,11 @@ add_executable(transport_console_driver "${PROJECT_SOURCE_DIR}/main.cpp" console
 target_link_libraries(transport_console_driver PRIVATE PlaySet::Console)
 set_target_properties(transport_console_driver PROPERTIES CXX_EXTENSIONS OFF)
 target_compile_options(transport_console_driver PRIVATE -Wall -Wextra -Wpedantic)
-add_dependencies(transport_console_driver fingerprint_test_fixtures)
+add_dependencies(transport_console_driver fingerprint_test_fixtures playset_test_fixtures)
+add_test(NAME console.ableton_import COMMAND "${Python3_EXECUTABLE}"
+  "${CMAKE_CURRENT_SOURCE_DIR}/importing/ableton_console_test.py"
+  "$<TARGET_FILE:transport_console_driver>" "${CMAKE_CURRENT_BINARY_DIR}/fixtures")
+set_tests_properties(console.ableton_import PROPERTIES TIMEOUT 45)
 add_test(NAME console.fingerprints COMMAND "${Python3_EXECUTABLE}"
   "${CMAKE_CURRENT_SOURCE_DIR}/fingerprint_console_test.py"
   "$<TARGET_FILE:transport_console_driver>" "${FINGERPRINT_FIXTURES}")
