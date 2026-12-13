@@ -1,6 +1,6 @@
 # SongTiming
 
-`SongTiming` holds a song's tempo and time-signature changes. You can use the same definitions throughout the app without depending on the format the song came from.
+`SongTiming` holds a song's tempo, time-signature changes, locators, and derived sections. You can use the same definitions throughout the app without depending on the format the song came from.
 
 ## Definition
 
@@ -21,15 +21,31 @@ struct TimeSignaturePoint {
   std::uint32_t denominator;
 };
 
+struct SongLocator {
+  std::string id;
+  std::string name;
+  double beat;
+  double position_seconds;
+};
+
+struct SongSection {
+  std::string id;
+  std::string name;
+  double start_seconds;
+  double end_seconds;
+};
+
 struct SongTiming {
   std::vector<TempoPoint> tempo_map;
   std::vector<TimeSignaturePoint> time_signatures;
+  std::vector<SongLocator> locators;
+  std::vector<SongSection> sections;
 };
 ```
 
 ## Positions and values
 
-`beat` counts quarter notes from the start of playback. It does not count bars, and changing the time signature does not change what one beat means here. Both collections start with a point at beat zero, so you know the initial tempo and meter even when the source audio began later in its arrangement.
+`beat` counts quarter notes from the start of playback. It does not count bars, and changing the time signature does not change what one beat means here. The tempo and time-signature maps start with a point at beat zero, so you know the initial tempo and meter even when the source audio began later in its arrangement.
 
 A tempo point stores its BPM and how the tempo reaches the next point:
 
@@ -40,12 +56,18 @@ The final tempo point holds its BPM because there is no next point. Two points a
 
 A time-signature point stores a numerator and denominator. For example, `7` and `8` represent 7/8. A time-signature change takes effect immediately at its beat and remains active until the next change.
 
+A locator names a position, stored in both playback-relative beats and seconds. A section describes a range, with start and end positions in playback-relative seconds. Repeated names can belong to separate sections with separate IDs.
+
+Locators and sections can be empty when the source has no usable names. They do not have to begin at zero. [SongSections](../importing/timing/SongSections.md) explains how names and boundaries become sections.
+
 ## Example
 
 ```cpp
 playset::SongTiming timing{
     {{0, 120}, {16, 90}},
-    {{0, 4, 4}, {16, 7, 8}}
+    {{0, 4, 4}, {16, 7, 8}},
+    {},
+    {}
 };
 ```
 

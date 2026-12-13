@@ -2,6 +2,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <string>
 #include <vector>
 
 namespace playset {
@@ -22,9 +23,25 @@ struct TimeSignaturePoint {
   std::uint32_t denominator;
 };
 
+struct SongLocator {
+  std::string id;
+  std::string name;
+  double beat;
+  double position_seconds;
+};
+
+struct SongSection {
+  std::string id;
+  std::string name;
+  double start_seconds;
+  double end_seconds;
+};
+
 struct SongTiming {
   std::vector<TempoPoint> tempo_map;
   std::vector<TimeSignaturePoint> time_signatures;
+  std::vector<SongLocator> locators;
+  std::vector<SongSection> sections;
 };
 
 } // namespace playset

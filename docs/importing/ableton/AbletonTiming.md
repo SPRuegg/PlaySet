@@ -40,6 +40,8 @@ Straight tempo ramps and immediate changes are supported. Repeated tempo beats p
 
 The original arrangement tempo map remains available separately; it is not shifted or clipped.
 
+Use that original map with [AbletonLocators](AbletonLocators.md) to place arrangement locators on the same playback-relative timeline.
+
 ## Unsupported or missing data
 
 Missing tempo or meter, invalid values, unsupported event types, and curved tempo automation raise an exception. Ambiguous main tracks, mixers, or matching automation envelopes are rejected rather than chosen arbitrarily. Each source timing event collection is limited to 100,000 points.
