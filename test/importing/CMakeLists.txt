@@ -1,5 +1,15 @@
 find_package(ZLIB REQUIRED)
 
+add_executable(ableton_project_test ableton_project_test.cpp)
+target_include_directories(ableton_project_test PRIVATE "${PROJECT_SOURCE_DIR}/test")
+target_link_libraries(ableton_project_test PRIVATE PlaySet::Importing)
+set_target_properties(ableton_project_test PROPERTIES CXX_EXTENSIONS OFF)
+target_compile_options(ableton_project_test PRIVATE -Wall -Wextra -Wpedantic)
+foreach(case IN ITEMS discovery single selection failures)
+  add_test(NAME importing.ableton_project_${case} COMMAND ableton_project_test "${case}")
+  set_tests_properties(importing.ableton_project_${case} PROPERTIES TIMEOUT 15)
+endforeach()
+
 add_executable(song_sections_test song_sections_test.cpp)
 target_link_libraries(song_sections_test PRIVATE PlaySet::Importing)
 set_target_properties(song_sections_test PROPERTIES CXX_EXTENSIONS OFF)

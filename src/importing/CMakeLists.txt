@@ -4,6 +4,7 @@ find_package(ZLIB REQUIRED)
 add_library(playset_importing STATIC
   song_import.cpp
   ableton/ableton_document.cpp
+  ableton/ableton_project.cpp
   ableton/ableton_xml.cpp
   ableton/ableton_audio.cpp
   ableton/ableton_timing.cpp
