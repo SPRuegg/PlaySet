@@ -32,7 +32,7 @@ def main():
         require(rejected.returncode == 1, "Removed playback command was accepted")
         require(not rejected.stdout, "Removed command loaded stems before rejection")
         require(rejected.stderr == "Usage: PlaySet --inspect|--fingerprint <stem-folder>\n"
-                                  "       PlaySet --transport <stem-folder|song.plsong>\n",
+                                  "       PlaySet --transport <stem-folder|song.plsong|set.als>\n",
                 "Usage still advertises the removed command")
         inspected = subprocess.run(
             [sys.argv[1], "--inspect", str(folder)], capture_output=True, text=True,

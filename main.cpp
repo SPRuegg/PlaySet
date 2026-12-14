@@ -15,7 +15,7 @@ int main(int argc, char* argv[]) {
     const auto command = std::string_view(argv[1]);
     if (argc != 3 || (command != "--inspect" && command != "--transport" && command != "--fingerprint")) {
         std::cerr << "Usage: PlaySet --inspect|--fingerprint <stem-folder>\n"
-                     "       PlaySet --transport <stem-folder|song.plsong>\n";
+                     "       PlaySet --transport <stem-folder|song.plsong|set.als>\n";
         return 1;
     }
     try {

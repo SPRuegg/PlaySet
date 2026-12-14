@@ -12,6 +12,8 @@ After building the app, run:
 
 Replace the path with your stem folder, or pass a saved `.plsong` file to restore its configuration. See [Song loading](SongLoading.md) for examples. The song loads stopped, so you can adjust its settings before calling `play`. Audio uses your default output device when playback starts.
 
+You can also pass an `.als` file to import its referenced stems and timing. See [Ableton importing](AbletonImport.md) for the supported commands and inspection examples.
+
 If you only want to check the stems without starting a transport, use `--inspect` with the same folder. To calculate their fingerprints, use [--fingerprint](Fingerprinting.md). Running the app without arguments prints `Hello PlaySet!` and exits.
 
 Enter `help` whenever you want to see the available commands. Enter one command per line; blank lines are ignored.
@@ -35,6 +37,9 @@ Enter `help` whenever you want to see the available commands. Enter one command 
 | `seek <seconds>` | Move to a position without changing whether playback should be audible. |
 | `status` | See the current status, position, duration, and requested master settings. |
 | `open <path>` | Open a saved song configuration, stopped at the beginning. |
+| `import <path>` | Import an Ableton Live Set, stopped at the beginning. |
+| `timing` | Inspect the imported tempo and time signatures. |
+| `sections` | Inspect the derived song sections and their boundaries. |
 | `save-as <path>` | Save the current song configuration and use that destination for later saves. |
 | `save` | Update the last successfully chosen destination. |
 | `help` | Show the command list again. |
@@ -52,7 +57,7 @@ Start with `tracks`. For example, you might see:
 2: Piano volume=1 mute=off solo=off
 ```
 
-Use those IDs in later commands. They start at `0` and stay the same through pauses, stops, seeks, and replay. Filenames determine track names. Folder imports use filename order, while saved configurations use their stored track order. Check the listing instead of assuming which ID belongs to an instrument.
+Use those IDs in later commands. They start at `0` and stay the same through pauses, stops, seeks, and replay. Filenames determine track names. Folder imports use filename order, saved configurations use their stored track order, and Live Set imports follow arrangement audio-track order. Check the listing instead of assuming which ID belongs to an instrument.
 
 The flags describe your requested settings. A live change may still be smoothing toward its target. A track with both mute and solo enabled remains silent once that mute has settled.
 
@@ -146,11 +151,13 @@ Enter `master-mute off` to unmute using `0.25`. These commands leave individual 
 
 Live master changes are smoothed. If you change the settings while paused, playback uses them immediately when you resume. Pause, Stop, Seek, and replay keep your master settings.
 
-The status line shows your requested settings, rather than the current signal level or progress through a fade. It appears after each successful command except `help`, `quit`, `open`, `save`, and `save-as`. Open and Save commands print the file path instead.
+The status line shows your requested settings, rather than the current signal level or progress through a fade. It appears after each successful command except `help`, `quit`, `open`, `import`, `timing`, `sections`, `save`, and `save-as`. Open, Import, and Save commands print the file path instead. Timing prints the tempo and meter maps, while Sections prints section boundaries; see [Ableton importing](AbletonImport.md) for examples.
 
 ### Saving your settings
 
 For a folder import, use `save-as "Example Song.plsong"` for the first save, then `save` to update it after editing your settings. After opening a `.plsong`, `save` updates that file directly. Paths containing spaces need double quotes. See [Song saving](SongSaving.md) for examples, source checks, and what happens after a failed save.
+
+Imported Live Sets cannot be saved by the current configuration format. Their timing stays available during the console session, including through transport operations, but does not become a saved configuration.
 
 ## Invalid input
 
@@ -179,7 +186,7 @@ void run_transport_console(const std::filesystem::path &source,
                            std::istream &commands, std::ostream &output, std::ostream &errors);
 ```
 
-You can supply an owned transport through its `std::unique_ptr`, or pass a source folder or `.plsong` path and let the console prepare it. Both overloads use the streams you pass for commands, normal output, and errors:
+You can supply an owned transport through its `std::unique_ptr`, or pass a source folder, `.plsong`, or `.als` path and let the console prepare it. Both overloads use the streams you pass for commands, normal output, and errors:
 
 ```cpp
 playset::run_transport_console(source, std::cin, std::cout, std::cerr);
@@ -189,6 +196,6 @@ You can supply string streams instead when you want to send a prepared sequence 
 
 The function prints help, reads one command at a time, and returns when you enter `quit` or reach the end of the input. A rejected command writes an error and lets you continue. `help` prints the command list, Open and Save commands print their file paths, and other successful commands report the current transport status.
 
-When you supply a transport pointer, a successful Open replaces that pointer with the newly loaded transport. A failed Open leaves it unchanged. Returning from this overload does not reset settings or stop playback. The pointer must initially hold a loaded transport; keep it and your streams alive throughout the call, and use the transport's control thread. The path overload owns its transport and releases it when the console returns. Its startup failures throw to the caller.
+When you supply a transport pointer, a successful Open or Import replaces that pointer with the newly loaded transport. A failed request leaves it unchanged. Returning from this overload does not reset settings or stop playback. The pointer must initially hold a loaded transport; keep it and your streams alive throughout the call, and use the transport's control thread. The path overload owns its transport and releases it when the console returns. Its startup failures throw to the caller. Imported timing belongs to that console invocation; use the import API directly when another caller needs to retain it.
 
 `main.cpp` handles startup arguments and chooses the console or inspection commands. The console handles command parsing and display; playback handles audio, track settings, and smoothing. The songs module handles configuration capture, reading, verification, restoration, and saving. The console keeps its capture object and destination for the current song during one invocation, then releases them when it returns. Playback and the song file APIs can also be used without the console.
