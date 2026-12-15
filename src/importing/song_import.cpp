@@ -19,7 +19,7 @@ ImportedSong import_song(const std::filesystem::path &file) {
       audio.start_seconds, audio.end_seconds);
   timing.song.locators = std::move(locators.locators);
   timing.song.sections = build_song_sections(timing.song.locators, audio.song.duration_seconds);
-  return {source, std::move(audio.song), std::move(timing.song), std::move(locators.warnings)};
+  return {source, std::move(audio.song), std::move(timing.song), std::move(locators.warnings), std::nullopt};
 }
 
 } // namespace playset

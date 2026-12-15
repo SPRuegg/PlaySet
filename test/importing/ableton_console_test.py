@@ -1,4 +1,5 @@
 import gzip
+import binascii
 import json
 import pathlib
 import shutil
@@ -8,6 +9,7 @@ import sys
 import tempfile
 import wave
 import xml.etree.ElementTree as ET
+import zlib
 
 
 def require(condition, message):
@@ -19,9 +21,12 @@ def quote(path):
     return json.dumps(str(path), ensure_ascii=False)
 
 
-def run(source, commands, success=True):
+def run(source, commands, success=True, selection=None):
+    arguments = [sys.argv[1], "--transport", str(source)]
+    if selection is not None:
+        arguments.append(str(selection))
     result = subprocess.run(
-        [sys.argv[1], "--transport", str(source)], input=commands,
+        arguments, input=commands,
         capture_output=True, text=True, timeout=15,
     )
     require((result.returncode == 0) == success, "Unexpected exit status: " + result.stderr)
@@ -155,6 +160,64 @@ with tempfile.TemporaryDirectory(prefix="playset-ableton-console-") as temporary
     require(not errors and "sections: count=0" in output, "Optional locators became required")
     run(invalid, "quit\n", success=False)
     run(missing, "quit\n", success=False)
+
+    project = folder / "Project Ω"
+    project.mkdir()
+    project_set = project / "Main Set.ALS"
+    create_set(project_set, [guide, bass])
+    cover = project / "aLbUm.PnG"
+    def png_chunk(kind, data):
+        return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", binascii.crc32(kind + data))
+    cover.write_bytes(b"\x89PNG\r\n\x1a\n" +
+                     png_chunk(b"IHDR", struct.pack(">IIBBBBB", 2, 1, 8, 2, 0, 0, 0)) +
+                     png_chunk(b"IDAT", zlib.compress(b"\x00\xff\x00\x00\x00\xff\x00")) +
+                     png_chunk(b"IEND", b""))
+    output, errors = run(project, "status\ntracks\ntiming\nsections\nartwork\nquit\n")
+    require(not errors and "artwork: PNG 2x1 bytes=" in output and "sections: count=2" in output and
+            "0: Guide volume=1" in output, "Project startup lost audio, timing, or artwork: " + errors)
+    output, errors = run(project_set, "artwork\nquit\n")
+    require(not errors and "No imported artwork" in output, "Direct .als import unexpectedly searched for artwork")
+    second_set = project / "Other Set.als"
+    create_set(second_set, [bass])
+    output, errors = run(project, "quit\n", success=False)
+    require("Candidates:" in errors and "Main Set.ALS" in errors and "Other Set.als" in errors,
+            "Ambiguous project did not report explicit choices")
+    output, errors = run(project, "tracks\nartwork\nquit\n", selection=second_set.name)
+    require(not errors and "0: Bass volume=1" in output and "artwork: PNG 2x1" in output,
+            "Explicit startup selection failed: " + errors)
+    run(project, "quit\n", success=False, selection=file)
+    run(file, "quit\n", success=False, selection=project_set.name)
+    output, errors = run(saved, f"seek 0.25\nimport {quote(project)}\nstatus\ntracks\nsave\n"
+                        f"import {quote(project)} {quote(project_set.name)}\nartwork\ntiming\n"
+                        f"import {quote(project)} {quote(invalid)}\nartwork\ntiming\n"
+                        f"open {quote(saved)}\nartwork\nquit\n")
+    require(errors.count("PlaySet:") == 2 and "Candidates:" in errors and
+            "stopped: 0.25 / 1 seconds; master-volume=0.375" in output and saved.read_bytes() == baseline,
+            "Rejected project import changed the previous song or destination")
+    require(output.count("artwork: PNG 2x1") == 2 and
+            output.count("timing: tempo-points=1 time-signatures=1") == 2 and
+            "No imported artwork" in output, "Import failure or Open mishandled session artwork")
+    output, errors = run(project, f"play\npause\nimport {quote(project)} {quote(second_set)}\n"
+                        f"artwork\nimport {quote(file)}\nartwork\nquit\n", selection=project_set)
+    require(not errors and output.count("Imported ") == 3 and
+            output.count("artwork: PNG 2x1") == 1 and "No imported artwork" in output,
+            "Paused project selection or importing without artwork failed: " + errors)
+    second_set.unlink()
+    output, errors = run(saved, f"import {quote(project)}\nartwork\nplay\nimport {quote(project)}\n"
+                        "pause\nartwork\nimport bad.als extra\nimport path extra more\n"
+                        'import "path" "unfinished\nartwork extra\nartwork\nquit\n')
+    require(errors.count("PlaySet:") == 5 and "Pause or stop playback" in errors and
+            output.count("artwork: PNG 2x1") == 3,
+            "Project command validation or playing guard discarded artwork: " + errors)
+    cover.write_text("invalid artwork")
+    output, errors = run(project, "artwork\nstatus\nquit\n")
+    require(not errors and "No imported artwork" in output and "stopped: 0 / 1 seconds" in output,
+            "Invalid optional artwork prevented project importing")
+    empty_project = folder / "Empty project"
+    empty_project.mkdir()
+    output, errors = run(saved, f"import {quote(empty_project)}\nstatus\nsave\nquit\n")
+    require(errors.count("PlaySet:") == 1 and "No .als files" in errors and saved.read_bytes() == baseline,
+            "Empty project import changed the loaded configuration")
 
     for name in ["tone.m4a", "tone-alac.m4a"]:
         path = folder / name

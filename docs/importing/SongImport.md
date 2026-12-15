@@ -18,8 +18,11 @@ The entry point currently accepts `.als` files. It reads the document, resolves 
 | `audio` | Opened stem readers with their shared sample rate and song duration. |
 | `timing` | Playback-relative tempo, meter, locators, and section definitions. |
 | `warnings` | Details about optional locator data that was skipped. |
+| `artwork` | Optional owned PNG data attached by project-folder importing. |
 
 See [AbletonAudio](ableton/AbletonAudio.md), [AbletonTiming](ableton/AbletonTiming.md), and [AbletonLocators](ableton/AbletonLocators.md) for the supported source layouts and validation rules.
+
+Direct `.als` importing leaves `artwork` empty. [Project-folder importing](ableton/AbletonProject.md) discovers a cover image alongside the selected set and attaches it without changing audio or timing.
 
 ## Ownership and playback
 
