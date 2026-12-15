@@ -1,5 +1,7 @@
 #include "ableton_project.hpp"
 
+#include "importing/artwork/song_artwork.hpp"
+
 #include <algorithm>
 #include <string>
 #include <utility>
@@ -31,15 +33,16 @@ ImportedSong import_ableton_project(const std::filesystem::path &folder,
     const std::optional<std::filesystem::path> &selected_set) {
   auto candidates = discover_ableton_sets(folder);
   if (candidates.empty()) throw std::invalid_argument("No .als files found in the project folder.");
-  if (!selected_set) {
-    if (candidates.size() > 1) throw AbletonSetSelectionRequired(std::move(candidates));
-    return import_song(candidates.front());
-  }
-  if (selected_set->empty()) throw std::invalid_argument("Select a Live Set from the project folder.");
-  const auto selected = std::filesystem::canonical(candidates.front().parent_path() / *selected_set);
+  if (!selected_set && candidates.size() > 1) throw AbletonSetSelectionRequired(std::move(candidates));
+  if (selected_set && selected_set->empty())
+    throw std::invalid_argument("Select a Live Set from the project folder.");
+  const auto selected = selected_set
+      ? std::filesystem::canonical(candidates.front().parent_path() / *selected_set) : candidates.front();
   if (std::find(candidates.begin(), candidates.end(), selected) == candidates.end())
     throw std::invalid_argument("The selected Live Set is not a candidate in the project folder.");
-  return import_song(selected);
+  auto song = import_song(selected);
+  song.artwork = load_song_artwork(selected.parent_path());
+  return song;
 }
 
 } // namespace playset

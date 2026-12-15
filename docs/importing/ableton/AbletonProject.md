@@ -22,6 +22,8 @@ auto imported = playset::import_ableton_project(project_folder);
 
 If the folder contains exactly one candidate, that set is imported automatically. The result is the same `ImportedSong` you receive from [SongImport](../SongImport.md), including its opened stems and playback-relative timing.
 
+After the selected set imports successfully, its project folder is checked for [artwork](../artwork/ArtworkLoading.md). A usable `Album.jpg` or `Album.png` is attached to the result as owned PNG data. Missing or unreadable artwork leaves that field empty without rejecting the song.
+
 If there are no candidates, importing raises an exception. If there are several, it raises `AbletonSetSelectionRequired` instead of selecting a file for you. Its `candidates()` function gives you a read-only reference to the choices; keep the exception alive while using that reference, or copy the paths you need.
 
 After obtaining an explicit choice from the user, pass its filename or absolute path:

@@ -1,11 +1,26 @@
 find_package(ZLIB REQUIRED)
 
+find_library(TEST_IMAGEIO_FRAMEWORK ImageIO REQUIRED)
+find_library(TEST_COREGRAPHICS_FRAMEWORK CoreGraphics REQUIRED)
+find_library(TEST_COREFOUNDATION_FRAMEWORK CoreFoundation REQUIRED)
+add_executable(song_artwork_test song_artwork_test.cpp)
+target_include_directories(song_artwork_test PRIVATE "${PROJECT_SOURCE_DIR}/test")
+target_link_libraries(song_artwork_test PRIVATE PlaySet::Importing ZLIB::ZLIB
+  "${TEST_IMAGEIO_FRAMEWORK}" "${TEST_COREGRAPHICS_FRAMEWORK}" "${TEST_COREFOUNDATION_FRAMEWORK}")
+set_target_properties(song_artwork_test PROPERTIES CXX_EXTENSIONS OFF)
+target_compile_options(song_artwork_test PRIVATE -Wall -Wextra -Wpedantic)
+foreach(case IN ITEMS formats preference failures dimensions)
+  add_test(NAME importing.artwork_${case} COMMAND song_artwork_test "${case}")
+  set_tests_properties(importing.artwork_${case} PROPERTIES TIMEOUT 15)
+endforeach()
+
 add_executable(ableton_project_test ableton_project_test.cpp)
 target_include_directories(ableton_project_test PRIVATE "${PROJECT_SOURCE_DIR}/test")
-target_link_libraries(ableton_project_test PRIVATE PlaySet::Importing)
+target_link_libraries(ableton_project_test PRIVATE PlaySet::Importing
+  "${TEST_IMAGEIO_FRAMEWORK}" "${TEST_COREGRAPHICS_FRAMEWORK}" "${TEST_COREFOUNDATION_FRAMEWORK}")
 set_target_properties(ableton_project_test PROPERTIES CXX_EXTENSIONS OFF)
 target_compile_options(ableton_project_test PRIVATE -Wall -Wextra -Wpedantic)
-foreach(case IN ITEMS discovery single selection failures)
+foreach(case IN ITEMS discovery single selection failures artwork)
   add_test(NAME importing.ableton_project_${case} COMMAND ableton_project_test "${case}")
   set_tests_properties(importing.ableton_project_${case} PROPERTIES TIMEOUT 15)
 endforeach()

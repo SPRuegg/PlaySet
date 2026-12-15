@@ -1,4 +1,5 @@
 #include "fixture_support.hpp"
+#include "artwork_fixture.hpp"
 #include "importing/ableton/ableton_project.hpp"
 
 #include <array>
@@ -136,6 +137,25 @@ void failures() {
       "Rejected selections changed later discovery");
 }
 
+void artwork() {
+  TempFolder folder;
+  write_stems(folder.path);
+  write_set(folder.path / "Song.als");
+  const auto image = folder.path / "Album.png";
+  playset::test::write_artwork(image, 512, 256);
+  auto imported = import_ableton_project(folder.path);
+  require(imported.artwork && imported.artwork->width == 256 && imported.artwork->height == 128 &&
+      !imported.artwork->png.empty(), "Project artwork was not attached to the imported song");
+  const auto bytes = imported.artwork->png;
+  fs::remove(image);
+  require(imported.artwork->png == bytes, "Artwork still depended on the original image file");
+  require(!import_ableton_project(folder.path).artwork, "Missing artwork prevented importing or retained an old image");
+  write(image, "invalid image");
+  require(!import_ableton_project(folder.path).artwork, "Invalid artwork prevented importing");
+  require(imported.audio.stems.size() == 1 && imported.timing.tempo_map.front().bpm == 120,
+      "Artwork handling changed prepared audio or timing");
+}
+
 } // namespace
 
 int main(int argc, char **argv) {
@@ -146,6 +166,7 @@ int main(int argc, char **argv) {
     else if (name == "single") single();
     else if (name == "selection") selection();
     else if (name == "failures") failures();
+    else if (name == "artwork") artwork();
     else throw std::invalid_argument("Unknown project test case");
   } catch (const std::exception &error) {
     std::cerr << error.what() << '\n';
