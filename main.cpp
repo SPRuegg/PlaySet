@@ -5,6 +5,7 @@
 #include <exception>
 #include <filesystem>
 #include <iostream>
+#include <optional>
 #include <string_view>
 
 int main(int argc, char* argv[]) {
@@ -13,9 +14,10 @@ int main(int argc, char* argv[]) {
         return 0;
     }
     const auto command = std::string_view(argv[1]);
-    if (argc != 3 || (command != "--inspect" && command != "--transport" && command != "--fingerprint")) {
+    if ((argc != 3 && !(argc == 4 && command == "--transport")) ||
+        (command != "--inspect" && command != "--transport" && command != "--fingerprint")) {
         std::cerr << "Usage: PlaySet --inspect|--fingerprint <stem-folder>\n"
-                     "       PlaySet --transport <stem-folder|song.plsong>\n";
+                     "       PlaySet --transport <stem-folder|project-folder|song.plsong|set.als> [set-file]\n";
         return 1;
     }
     try {
@@ -24,7 +26,10 @@ int main(int argc, char* argv[]) {
             return 0;
         }
         if (command == "--transport") {
-            playset::run_transport_console(std::filesystem::path(argv[2]), std::cin, std::cout, std::cerr);
+            const auto selected_set = argc == 4
+                ? std::optional<std::filesystem::path>(argv[3]) : std::nullopt;
+            playset::run_transport_console(std::filesystem::path(argv[2]), std::cin, std::cout, std::cerr,
+                selected_set);
             return 0;
         }
         auto song = playset::prepare_stems(argv[2]);

@@ -1,5 +1,7 @@
 #include "transport_console.hpp"
 
+#include "importing/ableton/ableton_project.hpp"
+#include "importing/song_import.hpp"
 #include "playback/transport/transport.hpp"
 #include "songs/song_configuration_capture.hpp"
 #include "songs/song_configuration_playback.hpp"
@@ -38,10 +40,51 @@ void write_levels(std::ostream &output, const StereoSignalLevels &levels) {
          << "] rms=[" << levels[0].rms << ", " << levels[1].rms << ']';
 }
 
+void write_timing(std::ostream &output, const SongTiming &timing) {
+  output << "timing: tempo-points=" << timing.tempo_map.size()
+         << " time-signatures=" << timing.time_signatures.size() << '\n';
+  for (const auto &point : timing.tempo_map)
+    output << "tempo: beat=" << point.beat << " bpm=" << point.bpm << " interpolation="
+           << (point.interpolation_to_next == TempoInterpolation::linear ? "linear" : "step") << '\n';
+  for (const auto &point : timing.time_signatures)
+    output << "meter: beat=" << point.beat << ' ' << point.numerator << '/' << point.denominator << '\n';
+}
+
+void write_sections(std::ostream &output, const SongTiming &timing) {
+  output << "sections: count=" << timing.sections.size() << '\n';
+  for (const auto &section : timing.sections)
+    output << section.id << ": " << std::quoted(section.name) << " start=" << section.start_seconds
+           << " end=" << section.end_seconds << '\n';
+}
+
+void write_import(std::ostream &output, std::ostream &errors, const ImportedSong &song) {
+  output << "Imported " << std::quoted(song.source_file.string()) << " (stopped).\n";
+  for (const auto &warning : song.warnings) errors << "PlaySet warning: " << warning << '\n';
+}
+
+ImportedSong import_source(const std::filesystem::path &source,
+                           const std::optional<std::filesystem::path> &selected_set) {
+  if (!std::filesystem::is_directory(source)) {
+    if (selected_set) throw std::invalid_argument("A Live Set selection requires a project folder.");
+    return import_song(source);
+  }
+  try {
+    return import_ableton_project(source, selected_set);
+  } catch (const AbletonSetSelectionRequired &selection) {
+    std::ostringstream message;
+    message << selection.what() << "\nCandidates:\n";
+    for (const auto &file : selection.candidates()) message << "  " << std::quoted(file.string()) << '\n';
+    message << "Pass the chosen filename after the project folder.";
+    throw std::invalid_argument(message.str());
+  }
+}
+
 void run_commands(std::unique_ptr<Transport> &current, std::istream &commands,
                   std::ostream &output, std::ostream &errors,
                   std::unique_ptr<SongConfigurationCapture> capture = nullptr,
-                  std::optional<std::filesystem::path> destination = std::nullopt) {
+                  std::optional<std::filesystem::path> destination = std::nullopt,
+                  std::optional<SongTiming> timing = std::nullopt,
+                  std::optional<SongArtwork> artwork = std::nullopt) {
   if (!current) throw std::invalid_argument("The console requires a loaded transport.");
   const char *help =
       "Commands: play, pause, stop, seek <seconds>, tracks, meters, volume <track-id> <0..1>, status, help, quit\n"
@@ -52,6 +95,10 @@ void run_commands(std::unique_ptr<Transport> &current, std::istream &commands,
       "  master-volume <0..1>\n"
       "  master-mute <on|off>\n"
       "  open <path> (load a .plsong stopped; quote paths containing spaces)\n"
+      "  import <path> [set-file] (import an .als or project folder stopped; quote paths containing spaces)\n"
+      "  artwork (show imported cover dimensions and PNG byte count)\n"
+      "  timing (show imported tempo and time signatures)\n"
+      "  sections (show imported song sections)\n"
       "  save-as <path> (quote paths containing spaces; include .plsong)\n"
       "  save (update the last successful destination)\n";
   output << help;
@@ -61,13 +108,34 @@ void run_commands(std::unique_ptr<Transport> &current, std::istream &commands,
       std::string action, extra;
       input >> action;
       if (action.empty()) continue;
-      if (action == "open") {
+      if (action == "open" || action == "import") {
         std::string path;
-        if (!(input >> std::quoted(path)) || path.empty() || input >> extra)
-          throw std::invalid_argument("Use open <path>; quote paths containing spaces.");
+        std::optional<std::filesystem::path> selected_set;
+        if (!(input >> std::quoted(path)) || path.empty())
+          throw std::invalid_argument("Supply a path; quote paths containing spaces.");
+        input >> std::ws;
+        if (!input.eof()) {
+          if (!(input >> std::quoted(extra)))
+            throw std::invalid_argument("The quoted Live Set selection is incomplete.");
+          if (action != "import" || extra.empty())
+            throw std::invalid_argument("Only Import accepts an optional Live Set filename.");
+          selected_set = extra;
+          if (input >> extra) throw std::invalid_argument("Use import <path> [set-file].");
+        }
         if (current->snapshot().status == TransportStatus::playing)
           throw std::invalid_argument("Pause or stop playback before opening another song.");
         auto candidate_path = std::filesystem::absolute(path);
+        if (action == "import") {
+          auto imported = import_source(candidate_path, selected_set);
+          auto candidate = std::make_unique<Transport>(std::move(imported.audio));
+          capture.reset();
+          current = std::move(candidate);
+          destination.reset();
+          timing = std::move(imported.timing);
+          artwork = std::move(imported.artwork);
+          write_import(output, errors, imported);
+          continue;
+        }
         const auto song = read_song_configuration(candidate_path);
         auto candidate = restore_song_configuration(song);
         auto candidate_capture = std::make_unique<SongConfigurationCapture>(*candidate, song);
@@ -75,15 +143,38 @@ void run_commands(std::unique_ptr<Transport> &current, std::istream &commands,
         capture = std::move(candidate_capture);
         current = std::move(candidate);
         destination = std::move(candidate_path);
+        timing.reset();
+        artwork.reset();
         output << "Opened " << std::quoted(destination->string()) << " (stopped).\n";
         continue;
       }
       auto &transport = *current;
+      if (action == "artwork") {
+        if (input >> extra) throw std::invalid_argument("Use artwork without arguments.");
+        if (artwork)
+          output << "artwork: PNG " << artwork->width << 'x' << artwork->height
+                 << " bytes=" << artwork->png.size() << '\n';
+        else output << "No imported artwork is available for this song.\n";
+        continue;
+      }
+      if (action == "timing" || action == "sections") {
+        if (input >> extra) throw std::invalid_argument("Use " + action + " without arguments.");
+        if (timing) {
+          if (action == "timing") write_timing(output, *timing);
+          else write_sections(output, *timing);
+        } else {
+          output << (action == "timing" ? "No imported timing is available for this song.\n"
+                                       : "No imported sections are available for this song.\n");
+        }
+        continue;
+      }
       if (action == "quit") {
         if (input >> extra) throw std::invalid_argument("Unexpected argument.");
         break;
       }
       if (action == "save" || action == "save-as") {
+        if (timing)
+          throw std::invalid_argument("Imported songs cannot be saved by the current song format.");
         std::filesystem::path candidate;
         if (action == "save-as") {
           std::string path;
@@ -194,16 +285,27 @@ void run_transport_console(std::unique_ptr<Transport> &transport, std::istream &
 }
 
 void run_transport_console(const std::filesystem::path &source, std::istream &commands,
-                           std::ostream &output, std::ostream &errors) {
+                           std::ostream &output, std::ostream &errors,
+                           const std::optional<std::filesystem::path> &selected_set) {
+  const bool directory = std::filesystem::is_directory(source);
+  if (selected_set && !directory)
+    throw std::invalid_argument("A Live Set selection requires a project folder.");
   auto extension = source.extension().string();
   for (auto &c : extension) if (c >= 'A' && c <= 'Z') c = static_cast<char>(c + ('a' - 'A'));
-  if (extension == ".plsong" && !std::filesystem::is_directory(source)) {
+  if (extension == ".plsong" && !directory) {
     const auto file = std::filesystem::absolute(source);
     const auto song = read_song_configuration(file);
     auto transport = restore_song_configuration(song);
     auto capture = std::make_unique<SongConfigurationCapture>(*transport, song);
     output << "Opened " << std::quoted(file.string()) << " (stopped).\n";
     run_commands(transport, commands, output, errors, std::move(capture), file);
+  } else if ((extension == ".als" && !directory) ||
+      (directory && (selected_set || !discover_ableton_sets(source).empty()))) {
+    auto imported = import_source(source, selected_set);
+    auto transport = std::make_unique<Transport>(std::move(imported.audio));
+    write_import(output, errors, imported);
+    run_commands(transport, commands, output, errors, nullptr, std::nullopt,
+        std::move(imported.timing), std::move(imported.artwork));
   } else {
     auto prepared = prepare_stems(source);
     output << "Prepared " << prepared.stems.size() << " stems at " << prepared.sample_rate
