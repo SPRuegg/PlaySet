@@ -233,3 +233,7 @@ set_target_properties(transport_console_test PROPERTIES CXX_EXTENSIONS OFF)
 target_compile_options(transport_console_test PRIVATE -Wall -Wextra -Wpedantic)
 add_test(NAME console.transport COMMAND transport_console_test)
 set_tests_properties(console.transport PROPERTIES TIMEOUT 30)
+
+if(TARGET playset_native_backend)
+  add_subdirectory(macos)
+endif()
