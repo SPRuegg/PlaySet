@@ -1,0 +1,65 @@
+# SongBackend
+
+The native song backend gives Swift a small C interface to the existing C++ loaders. You can open a song without running file access, fingerprint verification, or playback preparation on the UI thread.
+
+## Creating a backend
+
+Declared in `src/macos/backend/song_backend.h`:
+
+```cpp
+PSBackend *backend = ps_backend_create();
+```
+
+The backend starts one worker thread and begins without a loaded song. If it cannot be created, you receive a null pointer. Keep the backend alive while you use its song and while requests are outstanding.
+
+The worker owns playback throughout its lifetime. Opening, inspecting, replacing, and releasing a transport all happen on that same thread. Audio rendering still uses the playback backend's own buffering and output implementation.
+
+## Opening a song
+
+Pass a list of UTF-8 paths to `ps_backend_open()`. You can supply:
+
+- One `.plsong` file to verify its sources and restore its track and master settings.
+- One `.als` file to import its referenced stems and timing.
+- One project folder to discover its Live Set and available artwork.
+- One stem folder to load its direct audio files.
+- One or more individually selected audio files, preserving their supplied order.
+
+The existing loaders enforce format, sample rate, channel, frame count, and track-count requirements. Audio collections must use WAV throughout or M4A throughout. A directory containing direct `.als` candidates is treated as a project; a directory without them is treated as a stem folder.
+
+Paths are copied before the function returns, so you can release your input strings afterward. The function returns `true` when it accepts the request. It returns `false` for invalid API arguments, an overlapping request, shutdown, or a failure to copy or enqueue the request. A rejected request does not invoke your callback.
+
+An accepted request invokes your completion callback exactly once on the worker. The result distinguishes a loaded song, a required selection, and a loading failure. Successful loads begin stopped at position zero, with no call to Play.
+
+## Choosing a Live Set
+
+When a project contains several `.als` files, you receive `PSLoadStatusSelectionRequired` and the candidate paths. Copy those paths, ask for a choice, and repeat the open request with that choice in `selected_set`. You may use the chosen filename or its absolute path.
+
+The project is inspected again before importing, and the selected set must still belong to its direct candidates. Supplying a choice alongside several source paths, or alongside a file rather than a folder, fails.
+
+## Reading the result
+
+`PSLoadResult` and every pointer reachable from it are valid only during the callback. Copy any strings, arrays, or PNG bytes you want to keep. Do not retain the result pointer or free its fields.
+
+The song summary includes its source, ordered tracks and their settings, duration, sample rate, master settings, stopped state, optional PNG artwork, and timing counts. Warnings are returned separately from errors. The backend also retains the complete imported timing, artwork, and any restored configuration with the loaded transport.
+
+Use `ps_backend_inspect()` when you need another summary of the current song. It uses the same callback rules and returns `PSLoadStatusEmpty` before a song has loaded.
+
+Your callback must return without throwing. Copy its result and dispatch UI updates to the main thread. Do not destroy the backend from a callback, because destruction waits for that worker to finish. Your callback context must remain alive until the callback returns.
+
+In Swift, use a `nonisolated` callback for this worker entry point. A closure inherited from `MainActor` cannot run directly on the backend thread; copy the result first, then send those copied values to your main-actor state.
+
+## Preserving the current song
+
+A replacement is fully prepared, including its result summary, before the backend exchanges it for the current song. Missing files, invalid collections, fingerprint mismatches, selection requests, or failed preparation leave the previous song owned by the backend.
+
+Opening a new song replaces the old timing and artwork too. A song without artwork does not inherit the previous cover. Optional artwork failures leave the imported song usable.
+
+## Releasing the backend
+
+```cpp
+ps_backend_destroy(backend);
+```
+
+Destruction waits for accepted work and its callback to finish, then releases playback on the worker before joining it. Avoid destroying the backend on the UI thread during a load; keep it alive for the application session and arrange shutdown after outstanding work completes. Do not submit requests concurrently with destruction.
+
+The application links `PlaySetBackend.dylib` from its own bundle's `Contents/Frameworks` directory. The console remains independently buildable when `PLAYSET_BUILD_MACOS_APP` is off.

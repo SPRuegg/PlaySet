@@ -1,0 +1,75 @@
+#pragma once
+
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+typedef struct PSBackend PSBackend;
+
+typedef enum PSLoadStatus {
+  PSLoadStatusLoaded,
+  PSLoadStatusSelectionRequired,
+  PSLoadStatusFailed,
+  PSLoadStatusEmpty
+} PSLoadStatus;
+
+typedef struct PSTrackInfo {
+  size_t id;
+  const char *name;
+  double volume;
+  bool muted;
+  bool solo;
+} PSTrackInfo;
+
+typedef struct PSSongInfo {
+  const char *source;
+  const PSTrackInfo *tracks;
+  size_t track_count;
+  double sample_rate;
+  double duration_seconds;
+  double master_volume;
+  bool master_muted;
+  bool stopped;
+  const uint8_t *artwork_png;
+  size_t artwork_size;
+  uint32_t artwork_width;
+  uint32_t artwork_height;
+  size_t tempo_point_count;
+  size_t time_signature_count;
+  size_t section_count;
+} PSSongInfo;
+
+typedef struct PSLoadResult {
+  PSLoadStatus status;
+  const PSSongInfo *song;
+  const char *error;
+  const char *const *candidates;
+  size_t candidate_count;
+  const char *const *warnings;
+  size_t warning_count;
+} PSLoadResult;
+
+// Results and their pointers are read-only and valid only during the callback.
+// Callbacks run on the backend worker. Copy what you need before returning;
+// dispatch UI work to the main thread and never destroy the backend here.
+// Callbacks must not throw. Keep context alive until the callback returns.
+typedef void (*PSLoadCompletion)(void *context, const PSLoadResult *result);
+
+PSBackend *ps_backend_create(void);
+// Waits for accepted work and releases playback on its owning worker thread.
+void ps_backend_destroy(PSBackend *backend);
+
+// Copies paths before returning. Accepts one source or a collection of audio
+// files. selected_set applies only to a project folder and may be NULL.
+// Returns false for invalid API arguments, shutdown, or an overlapping request.
+bool ps_backend_open(PSBackend *backend, const char *const *paths, size_t count,
+                     const char *selected_set, PSLoadCompletion completion, void *context);
+bool ps_backend_inspect(PSBackend *backend, PSLoadCompletion completion, void *context);
+
+#ifdef __cplusplus
+}
+#endif

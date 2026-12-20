@@ -1,0 +1,246 @@
+#include "song_backend.h"
+
+#include "importing/ableton/ableton_project.hpp"
+#include "songs/song_configuration_playback.hpp"
+#include "songs/song_file.hpp"
+
+#include <condition_variable>
+#include <exception>
+#include <memory>
+#include <mutex>
+#include <optional>
+#include <stdexcept>
+#include <string>
+#include <thread>
+#include <utility>
+#include <vector>
+
+namespace {
+namespace fs = std::filesystem;
+using namespace playset;
+
+struct LoadedSong {
+  std::unique_ptr<Transport> transport;
+  std::string source;
+  std::optional<SongConfiguration> configuration;
+  std::optional<SongTiming> timing;
+  std::optional<SongArtwork> artwork;
+  std::vector<std::string> warnings;
+};
+
+std::string extension(const fs::path &file) {
+  auto value = file.extension().string();
+  for (auto &c : value) if (c >= 'A' && c <= 'Z') c = static_cast<char>(c + ('a' - 'A'));
+  return value;
+}
+
+LoadedSong load(const std::vector<fs::path> &paths, const std::optional<fs::path> &selected) {
+  LoadedSong song;
+  if (paths.size() == 1) {
+    const auto source = fs::canonical(paths.front());
+    song.source = source.string();
+    const bool directory = fs::is_directory(source);
+    if (selected && !directory)
+      throw std::invalid_argument("Select a Live Set only when opening a project folder.");
+    if (!directory && extension(source) == ".plsong") {
+      song.configuration = read_song_configuration(source);
+      song.transport = restore_song_configuration(*song.configuration);
+      return song;
+    }
+    if ((!directory && extension(source) == ".als") ||
+        (directory && (selected || !discover_ableton_sets(source).empty()))) {
+      auto imported = directory ? import_ableton_project(source, selected) : import_song(source);
+      song.transport = std::make_unique<Transport>(std::move(imported.audio));
+      song.timing = std::move(imported.timing);
+      song.artwork = std::move(imported.artwork);
+      song.warnings = std::move(imported.warnings);
+      return song;
+    }
+    if (directory) {
+      song.transport = std::make_unique<Transport>(prepare_stems(source));
+      return song;
+    }
+  } else if (selected) {
+    throw std::invalid_argument("A Live Set selection requires a single project folder.");
+  }
+  auto audio = prepare_stems(std::span<const fs::path>(paths));
+  song.source = audio.stems.front().info().path.parent_path().string();
+  song.transport = std::make_unique<Transport>(std::move(audio));
+  return song;
+}
+
+struct Reply {
+  PSLoadResult result{};
+  PSSongInfo info{};
+  std::string error;
+  std::string source;
+  std::vector<std::string> candidates;
+  std::vector<const char *> candidate_pointers;
+  std::vector<TrackSnapshot> tracks;
+  std::vector<PSTrackInfo> track_info;
+  std::vector<const char *> warning_pointers;
+
+  void describe(LoadedSong &song) {
+    if (!song.transport) {
+      result.status = PSLoadStatusEmpty;
+      return;
+    }
+    const auto state = song.transport->snapshot();
+    tracks = song.transport->tracks();
+    track_info.reserve(tracks.size());
+    for (const auto &track : tracks)
+      track_info.push_back({track.id, track.name.c_str(), track.volume, track.muted, track.solo});
+    source = song.source;
+    info.source = source.c_str();
+    info.tracks = track_info.data();
+    info.track_count = track_info.size();
+    info.sample_rate = song.transport->stems().front().sample_rate;
+    info.duration_seconds = state.duration_seconds;
+    info.master_volume = state.master_volume;
+    info.master_muted = state.master_muted;
+    info.stopped = state.status == TransportStatus::stopped && state.position_seconds == 0;
+    if (song.timing) {
+      info.tempo_point_count = song.timing->tempo_map.size();
+      info.time_signature_count = song.timing->time_signatures.size();
+      info.section_count = song.timing->sections.size();
+    }
+    if (song.artwork) {
+      info.artwork_png = song.artwork->png.data();
+      info.artwork_size = song.artwork->png.size();
+      info.artwork_width = song.artwork->width;
+      info.artwork_height = song.artwork->height;
+    }
+    for (const auto &warning : song.warnings) warning_pointers.push_back(warning.c_str());
+    result.status = PSLoadStatusLoaded;
+    result.song = &info;
+    result.warnings = warning_pointers.data();
+    result.warning_count = warning_pointers.size();
+  }
+
+  void selection(const AbletonSetSelectionRequired &selection) {
+    error = selection.what();
+    for (const auto &file : selection.candidates()) candidates.push_back(file.string());
+    for (const auto &file : candidates) candidate_pointers.push_back(file.c_str());
+    result.status = PSLoadStatusSelectionRequired;
+    result.error = error.c_str();
+    result.candidates = candidate_pointers.data();
+    result.candidate_count = candidate_pointers.size();
+  }
+};
+
+struct Request {
+  bool inspect = false;
+  std::vector<fs::path> paths;
+  std::optional<fs::path> selected;
+  PSLoadCompletion completion;
+  void *context;
+};
+} // namespace
+
+struct PSBackend {
+  std::mutex mutex;
+  std::condition_variable ready;
+  bool closing = false;
+  bool busy = false;
+  std::unique_ptr<Request> pending;
+  std::thread worker;
+
+  PSBackend() : worker([this] { run(); }) {}
+  ~PSBackend() {
+    {
+      std::lock_guard lock(mutex);
+      closing = true;
+    }
+    ready.notify_one();
+    worker.join();
+  }
+
+  bool submit(std::unique_ptr<Request> request) {
+    {
+      std::lock_guard lock(mutex);
+      if (closing || busy) return false;
+      busy = true;
+      pending = std::move(request);
+    }
+    ready.notify_one();
+    return true;
+  }
+
+  void run() {
+    LoadedSong current;
+    while (true) {
+      std::unique_ptr<Request> request;
+      {
+        std::unique_lock lock(mutex);
+        ready.wait(lock, [this] { return closing || pending; });
+        if (!pending) return;
+        request = std::move(pending);
+      }
+      Reply reply;
+      // Keep an allocation-free failure available even when preparing a reply fails.
+      PSLoadResult fallback{};
+      fallback.status = PSLoadStatusFailed;
+      fallback.error = "Unable to prepare the song loading result.";
+      const PSLoadResult *result = &fallback;
+      try {
+        if (request->inspect) {
+          reply.describe(current);
+        } else {
+          auto candidate = load(request->paths, request->selected);
+          reply.describe(candidate);
+          current = std::move(candidate);
+        }
+        result = &reply.result;
+      } catch (const AbletonSetSelectionRequired &selection) {
+        try { reply.selection(selection); result = &reply.result; } catch (...) {}
+      } catch (const std::exception &error) {
+        try {
+          reply.error = error.what();
+          reply.result = {};
+          reply.result.status = PSLoadStatusFailed;
+          reply.result.error = reply.error.c_str();
+          result = &reply.result;
+        } catch (...) {}
+      } catch (...) {}
+      {
+        std::lock_guard lock(mutex);
+        busy = false;
+      }
+      request->completion(request->context, result);
+    }
+  }
+};
+
+PSBackend *ps_backend_create(void) {
+  try { return new PSBackend; } catch (...) { return nullptr; }
+}
+
+void ps_backend_destroy(PSBackend *backend) { delete backend; }
+
+bool ps_backend_open(PSBackend *backend, const char *const *paths, size_t count,
+                     const char *selected_set, PSLoadCompletion completion, void *context) {
+  if (!backend || !paths || !completion || count == 0 || count > playset::maximum_tracks) return false;
+  try {
+    auto request = std::make_unique<Request>();
+    request->completion = completion;
+    request->context = context;
+    request->paths.reserve(count);
+    for (size_t i = 0; i < count; ++i) {
+      if (!paths[i] || !*paths[i]) return false;
+      request->paths.emplace_back(paths[i]);
+    }
+    if (selected_set) request->selected = selected_set;
+    return backend->submit(std::move(request));
+  } catch (...) { return false; }
+}
+
+bool ps_backend_inspect(PSBackend *backend, PSLoadCompletion completion, void *context) {
+  if (!backend || !completion) return false;
+  try {
+    auto request = std::make_unique<Request>();
+    request->inspect = true;
+    request->completion = completion;
+    request->context = context;
+    return backend->submit(std::move(request));
+  } catch (...) { return false; }
+}
