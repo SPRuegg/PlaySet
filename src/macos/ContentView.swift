@@ -1,6 +1,8 @@
 import SwiftUI
 
 struct ContentView: View {
+    @Bindable var workspace: SongWorkspace
+
     var body: some View {
         GeometryReader { geometry in
             let remainingHeight = geometry.size.height - WorkspaceStyle.setHeight
@@ -20,6 +22,7 @@ struct ContentView: View {
 
                 WorkspaceStyle.trackBackground
                     .frame(height: trackHeight)
+                    .overlay { SongOpeningView(workspace: workspace) }
                     .accessibilityIdentifier("track-section")
 
                 WorkspaceStyle.mixerDivider
@@ -29,6 +32,14 @@ struct ContentView: View {
                     .frame(maxHeight: .infinity)
                     .accessibilityIdentifier("mixer-section")
             }
+        }
+        .sheet(item: $workspace.selection) { choice in
+            LiveSetSelectionView(choice: choice, open: workspace.chooseSet) {
+                workspace.selection = nil
+            }
+        }
+        .alert(item: $workspace.alert) { alert in
+            Alert(title: Text(alert.title), message: Text(alert.message), dismissButton: .default(Text("OK")))
         }
     }
 }

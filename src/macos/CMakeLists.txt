@@ -105,6 +105,9 @@ file(CONFIGURE
 set(PLAYSET_MACOS_SOURCES
   "${CMAKE_CURRENT_SOURCE_DIR}/PlaySetApp.swift"
   "${CMAKE_CURRENT_SOURCE_DIR}/ContentView.swift"
+  "${CMAKE_CURRENT_SOURCE_DIR}/backend/SongBackend.swift"
+  "${CMAKE_CURRENT_SOURCE_DIR}/SongWorkspace.swift"
+  "${CMAKE_CURRENT_SOURCE_DIR}/SongOpeningView.swift"
 )
 
 set(PLAYSET_SWIFTC_FLAGS
