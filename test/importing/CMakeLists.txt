@@ -79,7 +79,7 @@ target_link_libraries(ableton_audio_test PRIVATE PlaySet::Importing)
 add_dependencies(ableton_audio_test playset_test_fixtures)
 set_target_properties(ableton_audio_test PROPERTIES CXX_EXTENSIONS OFF)
 target_compile_options(ableton_audio_test PRIVATE -Wall -Wextra -Wpedantic)
-foreach(case IN ITEMS references layout sources compressed)
+foreach(case IN ITEMS references layout sources compressed timing timing_failures)
   add_test(NAME importing.ableton_audio_${case} COMMAND ableton_audio_test "${case}"
     "${CMAKE_CURRENT_BINARY_DIR}/../fixtures/tone.m4a"
     "${CMAKE_CURRENT_BINARY_DIR}/../fixtures/tone-alac.m4a")

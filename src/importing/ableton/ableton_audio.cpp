@@ -74,6 +74,7 @@ Clip read_clip(const xmlNode &clip, const std::filesystem::path &folder) {
   require_false(clip, "Disabled");
   require_false(clip, "Reverse");
   require_false(clip, "IsSongTempoMaster");
+  require_false(clip, "IsSongTempoLeader");
   require_default_number(clip, "PitchCoarse", 0);
   require_default_number(clip, "PitchFine", 0);
   require_default_number(clip, "SampleVolume", 1);
@@ -106,7 +107,8 @@ const xmlNode *arrangement_events(const xmlNode &track) {
 
 } // namespace
 
-AbletonAudio read_ableton_audio(const AbletonDocument &document, const std::filesystem::path &set_file) {
+AbletonAudio read_ableton_audio(const AbletonDocument &document,
+    const std::filesystem::path &set_file, const TempoMap &source_tempo) {
   const auto folder = std::filesystem::canonical(set_file).parent_path();
   const auto &tracks = xml_required_child(ableton_live_set(document), "Tracks");
   std::vector<Clip> clips;
@@ -135,17 +137,32 @@ AbletonAudio read_ableton_audio(const AbletonDocument &document, const std::file
   auto song = prepare_stems(std::span<const std::filesystem::path>(paths));
   const auto start = clips.front().start;
   double end = start;
+  const auto beat_start_seconds = source_tempo.seconds_at(start);
+  double beat_end_seconds = beat_start_seconds;
+  bool seconds_match = true;
+  bool beats_match = true;
   for (std::size_t i = 0; i < clips.size(); ++i) {
     if (clips[i].start != start)
       throw std::invalid_argument("Ableton audio clips must share a start position.");
     // Serialized clip endpoints can be rounded; allow at most one source frame.
     const auto &info = song.stems[i].info();
-    if (std::abs((clips[i].end - clips[i].start) - info.duration_seconds()) > 1 / info.sample_rate ||
-        std::abs(clips[i].source_end - info.duration_seconds()) > 1 / info.sample_rate)
+    const auto tolerance = 1 / info.sample_rate;
+    const auto beat_end = source_tempo.seconds_at(clips[i].end);
+    seconds_match &= std::abs((clips[i].end - start) - info.duration_seconds()) <= tolerance;
+    beats_match &= beat_end > beat_start_seconds &&
+        std::abs((beat_end - beat_start_seconds) - info.duration_seconds()) <= tolerance;
+    if (std::abs(clips[i].source_end - info.duration_seconds()) > tolerance)
       throw std::invalid_argument("Ableton clips must contain their complete source audio: " + clips[i].file.string());
     end = std::max(end, clips[i].end);
+    beat_end_seconds = std::max(beat_end_seconds, beat_end);
   }
-  return {std::move(song), start, end};
+  if (!seconds_match && !beats_match)
+    throw std::invalid_argument("Ableton clip ranges do not consistently match their complete source audio.");
+  const auto tolerance = 1 / song.sample_rate;
+  if (seconds_match && beats_match &&
+      (std::abs(start - beat_start_seconds) > tolerance || std::abs(end - beat_end_seconds) > tolerance))
+    throw std::invalid_argument("Ambiguous Ableton arrangement clip timing: both seconds and beats match the source audio.");
+  return {std::move(song), seconds_match ? start : beat_start_seconds, seconds_match ? end : beat_end_seconds};
 }
 
 } // namespace playset::detail

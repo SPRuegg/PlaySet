@@ -8,10 +8,13 @@ Declared in `src/importing/ableton/ableton_timing.hpp`:
 
 ```cpp
 auto document = playset::detail::read_ableton_document(set_file);
-auto audio = playset::detail::read_ableton_audio(document, set_file);
+auto tempo = playset::detail::read_ableton_tempo(document);
+auto audio = playset::detail::read_ableton_audio(document, set_file, tempo);
 auto timing = playset::detail::read_ableton_timing(
-    document, audio.start_seconds, audio.end_seconds);
+    document, std::move(tempo), audio.start_seconds, audio.end_seconds);
 ```
+
+Read the original tempo map first so the audio reader can interpret arrangement positions in beats as well as seconds. Pass that same map into `read_ableton_timing()` after the audio range has been resolved. Moving it hands ownership to the timing result without copying its points.
 
 The audio range must have a finite, nonnegative start and a later, finite end. Reading timing opens no audio files and changes no playback state.
 
