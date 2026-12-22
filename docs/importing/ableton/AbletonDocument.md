@@ -30,3 +30,5 @@ Before you receive a document, the reader checks its structure and applies these
 Malformed XML, incomplete or corrupt gzip data, and extra bytes after a compressed document are rejected. DTDs and custom entity declarations are rejected, and the parser does not load external resources. Ordinary escaped characters such as `&amp;` still work.
 
 If reading fails, you receive an exception and no document. Opening a document only checks this structural layer: it does not yet establish whether its clips, stem references, tempo, or time signatures can be imported.
+
+See the [XML compatibility checks](AbletonCompatibility.md) for the sampled Live 8–12 layouts, generated audio, and the limits of that coverage.
