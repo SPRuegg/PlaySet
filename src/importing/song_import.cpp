@@ -13,8 +13,9 @@ namespace playset {
 ImportedSong import_song(const std::filesystem::path &file) {
   const auto source = std::filesystem::canonical(file);
   const auto document = detail::read_ableton_document(source);
-  auto audio = detail::read_ableton_audio(document, source);
-  auto timing = detail::read_ableton_timing(document, audio.start_seconds, audio.end_seconds);
+  auto tempo = detail::read_ableton_tempo(document);
+  auto audio = detail::read_ableton_audio(document, source, tempo);
+  auto timing = detail::read_ableton_timing(document, std::move(tempo), audio.start_seconds, audio.end_seconds);
   auto locators = detail::read_ableton_locators(document, timing.source_tempo,
       audio.start_seconds, audio.end_seconds);
   timing.song.locators = std::move(locators.locators);

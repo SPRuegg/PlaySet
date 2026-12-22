@@ -72,6 +72,23 @@ def create_set(file, sources, duration=1, tempo="120", meter="201", malformed_lo
     file.write_bytes(gzip.compress(ET.tostring(root, encoding="utf-8")))
 
 
+def create_timed_set(file, sources, beat_positions):
+    create_set(file, sources)
+    root = ET.fromstring(gzip.decompress(file.read_bytes()))
+    for clip in root.findall(".//AudioClip"):
+        clip.find("CurrentStart").set("Value", "20" if beat_positions else "10")
+        clip.find("CurrentEnd").set("Value", "21.5" if beat_positions else "11")
+    mixer = root.find("LiveSet/MasterTrack/MasterChain/Mixer")
+    for parameter, kind, points in [
+        ("Tempo", "FloatEvent", [(-63072000, 120), (21, 120), (21, 60)]),
+        ("TimeSignature", "EnumEvent", [(-63072000, 201), (21, 200)]),
+    ]:
+        events = ET.SubElement(ET.SubElement(mixer.find(parameter), "ArrangerAutomation"), "Events")
+        for beat, number in points:
+            ET.SubElement(events, kind, Time=str(beat), Value=str(number))
+    file.write_bytes(gzip.compress(ET.tostring(root, encoding="utf-8")))
+
+
 with tempfile.TemporaryDirectory(prefix="playset-ableton-console-") as temporary:
     folder = pathlib.Path(temporary)
     stems = folder / "Stems"
@@ -151,6 +168,33 @@ with tempfile.TemporaryDirectory(prefix="playset-ableton-console-") as temporary
     output, errors = run(warning_set, "timing\nsections\nquit\n")
     require("PlaySet warning: Ableton locator 4:" in errors and "sections: count=2" in output,
             "Optional locator warning prevented import or was not shown")
+
+    for beat_positions in (False, True):
+        timed_project = folder / ("Beat positions" if beat_positions else "Second positions")
+        timed_project.mkdir()
+        timed_set = timed_project / "Timing.als"
+        create_timed_set(timed_set, [guide, bass], beat_positions)
+        for source in (timed_set, timed_project):
+            output, errors = run(source, "status\ntiming\nsections\nquit\n")
+            require(not errors and "stopped: 0 / 1 seconds" in output,
+                    "Timed set did not load stopped: " + errors)
+            require("tempo: beat=0 bpm=120" in output and "tempo: beat=1 bpm=60" in output and
+                    "meter: beat=1 3/4" in output and
+                    'section-0: "Verse Ω" start=0 end=0.5' in output and
+                    'section-1: "Chorus \\"One\\"" start=0.5 end=1' in output,
+                    "Clip interpretation changed playback-relative timing or sections: " + output)
+
+        root = ET.fromstring(gzip.decompress(timed_set.read_bytes()))
+        for clip in root.findall(".//AudioClip"):
+            clip.find("CurrentEnd").set("Value", "21.25" if beat_positions else "10.75")
+        timed_set.write_bytes(gzip.compress(ET.tostring(root)))
+        output, errors = run(saved, f"seek 0.25\nimport {quote(timed_set)}\n"
+                             f"import {quote(timed_project)}\nstatus\ntracks\nquit\n")
+        require(errors.count("PlaySet:") == 2 and
+                "stopped: 0.25 / 1 seconds; master-volume=0.375 master-mute=off" in output and
+                "0: Bass volume=0.25" in output and saved.read_bytes() == baseline,
+                "Rejected clip ranges changed the current song: " + output + errors)
+
     no_locators = folder / "No locators.als"
     create_set(no_locators, [bass])
     root = ET.fromstring(gzip.decompress(no_locators.read_bytes()))

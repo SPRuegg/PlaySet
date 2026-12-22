@@ -1,5 +1,27 @@
 find_package(ZLIB REQUIRED)
 
+set(ABLETON_COMPATIBILITY_FIXTURES "${CMAKE_CURRENT_BINARY_DIR}/ableton-compatibility")
+add_custom_command(
+  OUTPUT "${ABLETON_COMPATIBILITY_FIXTURES}/generated.stamp"
+  COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/generate_ableton_compatibility_fixtures.py"
+    "${ABLETON_COMPATIBILITY_FIXTURES}"
+  DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/generate_ableton_compatibility_fixtures.py"
+  COMMENT "Generating Ableton XML layout fixtures and source audio"
+  VERBATIM
+)
+add_custom_target(ableton_compatibility_fixtures
+  DEPENDS "${ABLETON_COMPATIBILITY_FIXTURES}/generated.stamp")
+add_executable(ableton_compatibility_test ableton_compatibility_test.cpp)
+target_link_libraries(ableton_compatibility_test PRIVATE PlaySet::Importing PlaySet::Playback)
+add_dependencies(ableton_compatibility_test ableton_compatibility_fixtures)
+set_target_properties(ableton_compatibility_test PROPERTIES CXX_EXTENSIONS OFF)
+target_compile_options(ableton_compatibility_test PRIVATE -Wall -Wextra -Wpedantic)
+foreach(version RANGE 8 12)
+  add_test(NAME importing.ableton_live_${version}_layout COMMAND ableton_compatibility_test
+    "${ABLETON_COMPATIBILITY_FIXTURES}/live-${version}")
+  set_tests_properties(importing.ableton_live_${version}_layout PROPERTIES TIMEOUT 15)
+endforeach()
+
 find_library(TEST_IMAGEIO_FRAMEWORK ImageIO REQUIRED)
 find_library(TEST_COREGRAPHICS_FRAMEWORK CoreGraphics REQUIRED)
 find_library(TEST_COREFOUNDATION_FRAMEWORK CoreFoundation REQUIRED)
@@ -79,7 +101,7 @@ target_link_libraries(ableton_audio_test PRIVATE PlaySet::Importing)
 add_dependencies(ableton_audio_test playset_test_fixtures)
 set_target_properties(ableton_audio_test PROPERTIES CXX_EXTENSIONS OFF)
 target_compile_options(ableton_audio_test PRIVATE -Wall -Wextra -Wpedantic)
-foreach(case IN ITEMS references layout sources compressed)
+foreach(case IN ITEMS references layout sources compressed timing timing_failures)
   add_test(NAME importing.ableton_audio_${case} COMMAND ableton_audio_test "${case}"
     "${CMAKE_CURRENT_BINARY_DIR}/../fixtures/tone.m4a"
     "${CMAKE_CURRENT_BINARY_DIR}/../fixtures/tone-alac.m4a")
