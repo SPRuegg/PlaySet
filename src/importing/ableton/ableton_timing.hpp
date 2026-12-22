@@ -13,7 +13,9 @@ struct AbletonTiming {
   double end_beat;
 };
 
-[[nodiscard]] AbletonTiming read_ableton_timing(
-    const AbletonDocument &document, double audio_start_seconds, double audio_end_seconds);
+[[nodiscard]] TempoMap read_ableton_tempo(const AbletonDocument &document);
+
+[[nodiscard]] AbletonTiming read_ableton_timing(const AbletonDocument &document,
+    TempoMap source_tempo, double audio_start_seconds, double audio_end_seconds);
 
 } // namespace playset::detail

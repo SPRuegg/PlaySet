@@ -2,6 +2,7 @@
 #include "importing/ableton/ableton_audio.hpp"
 
 #include <array>
+#include <cmath>
 #include <fstream>
 #include <iostream>
 #include <stdexcept>
@@ -58,7 +59,7 @@ std::string track(std::string clips, std::string_view container = "Sample") {
       std::string(container) + "></MainSequencer></DeviceChain></AudioTrack>";
 }
 
-AbletonAudio read(const fs::path &folder, std::string tracks) {
+AbletonAudio read(const fs::path &folder, std::string tracks, const TempoMap &tempo = TempoMap({{0, 60}})) {
   const auto file = folder / "Song.als";
   {
     std::ofstream output(file);
@@ -66,7 +67,7 @@ AbletonAudio read(const fs::path &folder, std::string tracks) {
     if (!output) throw std::runtime_error("Could not write audio layout fixture");
   }
   const auto document = read_ableton_document(file);
-  return read_ableton_audio(document, file);
+  return read_ableton_audio(document, file, tempo);
 }
 
 void references() {
@@ -104,6 +105,15 @@ void replace(std::string &xml, std::string_view from, std::string_view to) {
   xml.replace(position, from.size(), to);
 }
 
+std::string beat_clip(std::string reference, double duration, const TempoMap &tempo, double start = 0) {
+  auto xml = clip(std::move(reference), duration, start);
+  replace(xml, "CurrentStart Value=\"" + std::to_string(start) + "\"",
+      "CurrentStart Value=\"" + std::to_string(tempo.beat_at(start)) + "\"");
+  replace(xml, "CurrentEnd Value=\"" + std::to_string(start + duration) + "\"",
+      "CurrentEnd Value=\"" + std::to_string(tempo.beat_at(start + duration)) + "\"");
+  return xml;
+}
+
 void layout() {
   TempFolder folder;
   const auto file = folder.path / "Piano.wav";
@@ -125,6 +135,7 @@ void layout() {
       {"</AudioClip>", "<Disabled Value=\"true\"/></AudioClip>"},
       {"</AudioClip>", "<Fades><FadeInLength Value=\"0.01\"/></Fades></AudioClip>"},
       {"</AudioClip>", "<IsSongTempoMaster Value=\"true\"/></AudioClip>"},
+      {"</AudioClip>", "<IsSongTempoLeader Value=\"true\"/></AudioClip>"},
       {"</AudioClip>", "<CurrentStart Value=\"30\"/></AudioClip>"},
       {"IsWarped Value=\"false\"", "IsWarped Value=\"0\""}};
   for (const auto &[from, to] : changes) {
@@ -167,6 +178,77 @@ void sources() {
   rejects([&] { (void)prepare_stems(std::span<const fs::path>(too_many)); });
 }
 
+void timing() {
+  TempFolder folder;
+  const auto first = folder.path / "Piano.wav";
+  const auto second = folder.path / "Bass.wav";
+  write_pcm_wav(first, 44100, 1, 16, 44100);
+  write_pcm_wav(second, 44100, 1, 16, 22050);
+  const TempoMap tempo({{0, 120}, {4, 60}});
+  const auto stems = track(beat_clip(absolute_reference(first), 1, tempo, 1)) +
+      track(beat_clip(absolute_reference(second), 0.5, tempo, 1), "ClipTimeable");
+  const auto audio = read(folder.path, stems, tempo);
+  require(audio.start_seconds == 1 && audio.end_seconds == 2 && audio.song.duration_seconds == 1,
+      "Beat-based clip ranges were not converted to seconds");
+  const auto seconds = read(folder.path, track(clip(absolute_reference(first), 1, 2)) +
+      track(clip(absolute_reference(second), 0.5, 2)), tempo);
+  require(seconds.start_seconds == 2 && seconds.end_seconds == 3,
+      "Second-based clip ranges were incorrectly converted");
+
+  const TempoMap ramp({{0, 60, TempoInterpolation::linear}, {4, 120}});
+  const auto ramp_clip = beat_clip(absolute_reference(first), 1, ramp, 1);
+  const auto ramp_audio = read(folder.path, track(ramp_clip), ramp);
+  require(std::abs(ramp_audio.start_seconds - 1) < 1.0 / 44100 &&
+      std::abs(ramp_audio.end_seconds - 2) < 1.0 / 44100,
+      "Clip ranges did not follow tempo ramps");
+
+  // The beat endpoint includes several tempo changes and rounded serialization.
+  const auto automated_file = folder.path / "Automated.wav";
+  write_pcm_wav(automated_file, 44100, 1, 16, 19630695);
+  const TempoMap automated({{0, 132}, {926, 126}, {927, 115.5}, {929.5, 47}, {930, 132}});
+  auto automated_clip = clip(absolute_reference(automated_file), 19630695.0 / 44100, 0);
+  replace(automated_clip, "CurrentEnd Value=\"445.140476\"", "CurrentEnd Value=\"978.00003043831168\"");
+  const auto automated_audio = read(folder.path, track(automated_clip), automated);
+  require(automated_audio.start_seconds == 0 &&
+      std::abs(automated_audio.end_seconds - automated_audio.song.duration_seconds) < 1.0 / 44100,
+      "Automated arrangement endpoint did not match the complete source");
+}
+
+void timing_failures() {
+  TempFolder folder;
+  const auto first = folder.path / "Piano.wav";
+  const auto second = folder.path / "Bass.wav";
+  write_pcm_wav(first, 44100, 1, 16, 44100);
+  write_pcm_wav(second, 44100, 1, 16, 44100);
+  const TempoMap tempo({{0, 120}});
+  const auto complete = beat_clip(absolute_reference(first), 1, tempo);
+  auto trimmed = complete;
+  replace(trimmed, "CurrentEnd Value=\"2.000000\"", "CurrentEnd Value=\"1.500000\"");
+  rejects([&] { (void)read(folder.path, track(trimmed), tempo); });
+  auto trimmed_source = complete;
+  replace(trimmed_source, "LoopEnd Value=\"1.000000\"", "LoopEnd Value=\"0.5\"");
+  rejects([&] { (void)read(folder.path, track(trimmed_source), tempo); });
+  const auto legacy = clip(absolute_reference(second), 1, 0);
+  rejects([&] { (void)read(folder.path, track(complete) + track(legacy), tempo); });
+
+  const TempoMap ambiguous({{0, 120}, {4, 60}});
+  bool ambiguity_reported = false;
+  try { (void)read(folder.path, track(clip(absolute_reference(first), 1, 30)), ambiguous); }
+  catch (const std::invalid_argument &error) {
+    ambiguity_reported = std::string_view(error.what()).starts_with("Ambiguous Ableton arrangement clip timing:");
+  }
+  require(ambiguity_reported, "Conflicting interpretations did not report ambiguous timing");
+  auto invalid_end = complete;
+  replace(invalid_end, "CurrentEnd Value=\"2.000000\"", "CurrentEnd Value=\"inf\"");
+  rejects([&] { (void)read(folder.path, track(invalid_end), tempo); });
+
+  auto rounded = complete;
+  replace(rounded, "CurrentEnd Value=\"2.000000\"", "CurrentEnd Value=\"2.00003\"");
+  (void)read(folder.path, track(rounded), tempo);
+  replace(rounded, "CurrentEnd Value=\"2.00003\"", "CurrentEnd Value=\"2.0001\"");
+  rejects([&] { (void)read(folder.path, track(rounded), tempo); });
+}
+
 void compressed(const fs::path &aac, const fs::path &alac) {
   TempFolder folder;
   for (const auto &source : {aac, alac}) {
@@ -175,6 +257,11 @@ void compressed(const fs::path &aac, const fs::path &alac) {
     const auto reader = StemReader::open(path);
     auto result = read(folder.path, track(clip(absolute_reference(path), reader.info().duration_seconds())));
     require(result.song.stems.front().info().format == StemFormat::m4a, "M4A source was not prepared");
+    const TempoMap tempo({{0, 120}});
+    auto beat_result = read(folder.path,
+        track(beat_clip(absolute_reference(path), reader.info().duration_seconds(), tempo)), tempo);
+    require(std::abs(beat_result.end_seconds - reader.info().duration_seconds()) < 1.0 / 44100,
+        "Beat-based M4A clip duration changed");
     const auto wav = folder.path / "Bass.wav";
     write_pcm_wav(wav, 44100, 1, 16, 44100);
     rejects([&] { (void)read(folder.path, track(clip(absolute_reference(path), reader.info().duration_seconds())) +
@@ -192,6 +279,8 @@ int main(int argc, char **argv) {
     else if (name == "layout") layout();
     else if (name == "sources") sources();
     else if (name == "compressed") compressed(argv[2], argv[3]);
+    else if (name == "timing") timing();
+    else if (name == "timing_failures") timing_failures();
     else throw std::invalid_argument("Unknown audio test case");
   } catch (const std::exception &error) {
     std::cerr << error.what() << '\n';

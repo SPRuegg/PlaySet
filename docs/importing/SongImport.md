@@ -10,7 +10,7 @@ Declared in `src/importing/song_import.hpp`:
 auto imported = playset::import_song("/Music/Example Song/MultiTrack.als");
 ```
 
-The entry point currently accepts `.als` files. It reads the document, resolves and opens its arrangement stems, extracts the required tempo and time signatures, and derives sections from optional named locators. Callers do not need to navigate XML or coordinate those steps themselves.
+The entry point currently accepts `.als` files. It reads the document and its original tempo map, resolves and opens the arrangement stems, aligns the required timing, and derives sections from optional named locators. Reading tempo first lets it compare clip ranges in seconds even when their boundaries are written in beats. Callers do not need to navigate XML or coordinate those steps themselves.
 
 | Field | What you get |
 | --- | --- |
