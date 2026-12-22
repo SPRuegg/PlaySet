@@ -69,6 +69,74 @@ enum SongOpenResult: Sendable {
     }
 }
 
+enum PlaybackStatus: String, Sendable {
+    case stopped = "Stopped"
+    case playing = "Playing"
+    case paused = "Paused"
+    case ended = "Ended"
+}
+
+struct PlaybackState: Sendable {
+    var hasSong = false
+    var status: PlaybackStatus = .stopped
+    var position = 0.0
+    var duration = 0.0
+
+    init() {}
+
+    init(_ state: PSPlaybackState) {
+        hasSong = state.has_song
+        position = state.position_seconds
+        duration = state.duration_seconds
+        switch state.status {
+        case PSPlaybackStatusPlaying: status = .playing
+        case PSPlaybackStatusPaused: status = .paused
+        case PSPlaybackStatusEnded: status = .ended
+        default: status = .stopped
+        }
+    }
+}
+
+enum PlaybackCommand: Sendable {
+    case inspect, play, pause, stop
+
+    var native: PSPlaybackCommand {
+        switch self {
+        case .inspect: PSPlaybackCommandInspect
+        case .play: PSPlaybackCommandPlay
+        case .pause: PSPlaybackCommandPause
+        case .stop: PSPlaybackCommandStop
+        }
+    }
+}
+
+enum PlaybackResult: Sendable {
+    case updated(PlaybackState)
+    case failed(String)
+}
+
+private final class PlaybackCompletion: Sendable {
+    let continuation: CheckedContinuation<PlaybackResult, Never>
+
+    init(_ continuation: CheckedContinuation<PlaybackResult, Never>) {
+        self.continuation = continuation
+    }
+}
+
+private nonisolated func finishPlaybackRequest(
+    _ context: UnsafeMutableRawPointer?, _ result: UnsafePointer<PSPlaybackResult>?
+) {
+    guard let context, let result else { return }
+    let completion = Unmanaged<PlaybackCompletion>.fromOpaque(context).takeRetainedValue()
+    let value = result.pointee
+    if value.success {
+        completion.continuation.resume(returning: .updated(PlaybackState(value.state)))
+    } else {
+        completion.continuation.resume(returning: .failed(
+            value.error.map { String(cString: $0) } ?? "The playback request failed."))
+    }
+}
+
 private struct NativeBackendPointer: @unchecked Sendable {
     // The C API synchronizes requests and confines playback to its worker.
     let value: OpaquePointer
@@ -105,7 +173,28 @@ final class SongBackend: Sendable {
         }
     }
 
-    func open(_ sources: [URL], selectedSet: URL? = nil,
+    func load(_ sources: [URL], selectedSet: URL? = nil) async -> SongOpenResult {
+        await withCheckedContinuation { continuation in
+            let accepted = open(sources, selectedSet: selectedSet) {
+                continuation.resume(returning: $0)
+            }
+            if !accepted {
+                continuation.resume(returning: .failed("The open request could not be started. Please try again."))
+            }
+        }
+    }
+
+    func playback(_ command: PlaybackCommand) async -> PlaybackResult {
+        await withCheckedContinuation { continuation in
+            let context = Unmanaged.passRetained(PlaybackCompletion(continuation))
+            if !ps_backend_playback(native.value, command.native, finishPlaybackRequest, context.toOpaque()) {
+                context.release()
+                continuation.resume(returning: .failed("The playback request could not be started. Please try again."))
+            }
+        }
+    }
+
+    private func open(_ sources: [URL], selectedSet: URL? = nil,
               completion: @escaping @Sendable (SongOpenResult) -> Void) -> Bool {
         let paths = sources.map { strdup($0.path) }
         defer { paths.forEach { free($0) } }

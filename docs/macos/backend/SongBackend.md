@@ -12,7 +12,7 @@ PSBackend *backend = ps_backend_create();
 
 The backend starts one worker thread and begins without a loaded song. If it cannot be created, you receive a null pointer. Keep the backend alive while you use its song and while requests are outstanding.
 
-The worker owns playback throughout its lifetime. Opening, inspecting, replacing, and releasing a transport all happen on that same thread. Audio rendering still uses the playback backend's own buffering and output implementation.
+The worker owns playback throughout its lifetime. Opening, inspecting, controlling, replacing, and releasing a transport all happen on that same thread. Audio rendering still uses the playback backend's own buffering and output implementation.
 
 ## Opening a song
 
@@ -47,6 +47,16 @@ Use `ps_backend_inspect()` when you need another summary of the current song. It
 Your callback must return without throwing. Copy its result and dispatch UI updates to the main thread. Do not destroy the backend from a callback, because destruction waits for that worker to finish. Your callback context must remain alive until the callback returns.
 
 In Swift, use a `nonisolated` callback for this worker entry point. A closure inherited from `MainActor` cannot run directly on the backend thread; copy the result first, then send those copied values to your main-actor state.
+
+## Controlling playback
+
+Use `ps_backend_playback()` with Play, Pause, or Stop after opening a song. Play starts from your current position, Pause keeps that position while silencing playback, and Stop returns you to the beginning. Playing again after the song ends starts it from the beginning.
+
+Each command runs on the same worker that owns the song. You receive a `PSPlaybackResult` when it finishes, so you do not need to block the UI while playback starts or stops. Without a loaded song, these commands return a failure with an explanation.
+
+To check playback without changing it, use `PSPlaybackCommandInspect`. Its result tells you whether a song is loaded, whether playback is stopped, playing, paused, or ended, and the current position and duration in seconds. This small result leaves tracks and artwork out, so you can request it regularly without copying a whole song summary. Inspection also notices when playback reaches the end.
+
+Playback requests share the loading API's admission rules: only one request can be pending or executing. Wait for each callback before submitting the next request. A rejected request returns `false` without calling your callback. An accepted request calls it exactly once, including when playback fails. Copy the result and any error text before returning, just as you do for a loading result.
 
 ## Preserving the current song
 

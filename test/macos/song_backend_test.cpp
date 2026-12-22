@@ -1,4 +1,5 @@
 #include "song_backend.h"
+#include "playback_output.hpp"
 #include "fixture_support.hpp"
 #include "importing/artwork_fixture.hpp"
 #include "songs/song_configuration_capture.hpp"
@@ -105,6 +106,87 @@ Snapshot inspect(PSBackend *backend) {
   return Completion::wait(std::move(future));
 }
 
+struct PlaybackReply {
+  bool success;
+  PSPlaybackState state;
+  std::string error;
+  std::thread::id thread;
+};
+
+struct PlaybackCompletion {
+  std::promise<PlaybackReply> promise;
+  static void receive(void *context, const PSPlaybackResult *result) {
+    std::unique_ptr<PlaybackCompletion> completion(static_cast<PlaybackCompletion *>(context));
+    try {
+      completion->promise.set_value({result->success, result->state,
+          result->error ? result->error : "", std::this_thread::get_id()});
+    } catch (...) { completion->promise.set_exception(std::current_exception()); }
+  }
+};
+
+PlaybackReply playback(PSBackend *backend, PSPlaybackCommand command) {
+  auto completion = std::make_unique<PlaybackCompletion>();
+  auto future = completion->promise.get_future();
+  require(ps_backend_playback(backend, command, PlaybackCompletion::receive, completion.get()),
+      "Playback request was not accepted");
+  completion.release();
+  require(future.wait_for(10s) == std::future_status::ready, "Playback request did not complete");
+  return future.get();
+}
+
+void playback_controls() {
+  auto session = backend();
+  const auto empty = playback(session.get(), PSPlaybackCommandInspect);
+  require(empty.success && !empty.state.has_song, "Empty playback inspection failed");
+  for (const auto command : {PSPlaybackCommandPlay, PSPlaybackCommandPause, PSPlaybackCommandStop}) {
+    const auto reply = playback(session.get(), command);
+    require(!reply.success && !reply.error.empty(), "Playback without a song did not report failure");
+  }
+  TempFolder folder;
+  write_pcm_wav(folder.path / "Bass.wav", 8000, 1, 16, 80000);
+  const auto loaded = open(session.get(), {folder.path});
+  const auto stopped = playback(session.get(), PSPlaybackCommandInspect);
+  require(stopped.success && stopped.state.has_song && stopped.state.status == PSPlaybackStatusStopped &&
+      stopped.state.position_seconds == 0 && stopped.state.duration_seconds == 10,
+      "Loaded song did not begin stopped");
+  require(stopped.thread == loaded.thread && stopped.thread != std::this_thread::get_id(),
+      "Playback did not use the song's owning worker");
+  const auto playing = playback(session.get(), PSPlaybackCommandPlay);
+  require(playing.success && playing.state.status == PSPlaybackStatusPlaying, "Play failed");
+  advance_native_output(8000);
+  const auto paused = playback(session.get(), PSPlaybackCommandPause);
+  require(paused.success && paused.state.status == PSPlaybackStatusPaused && paused.state.position_seconds == 1,
+      "Pause did not retain the position");
+  advance_native_output(8000);
+  require(playback(session.get(), PSPlaybackCommandInspect).state.position_seconds == 1,
+      "Paused position continued advancing");
+  const auto resumed = playback(session.get(), PSPlaybackCommandPlay);
+  require(resumed.success && resumed.state.status == PSPlaybackStatusPlaying && resumed.state.position_seconds == 1,
+      "Play did not resume from the retained position");
+  advance_native_output(8000);
+  const auto reset = playback(session.get(), PSPlaybackCommandStop);
+  require(reset.success && reset.state.status == PSPlaybackStatusStopped && reset.state.position_seconds == 0,
+      "Stop did not reset playback");
+  advance_native_output(8000);
+  require(playback(session.get(), PSPlaybackCommandInspect).state.position_seconds == 0,
+      "Stopped position continued advancing");
+  require(playback(session.get(), PSPlaybackCommandPlay).success, "Restart failed");
+  finish_native_output();
+  const auto ended = playback(session.get(), PSPlaybackCommandInspect);
+  require(ended.success && ended.state.status == PSPlaybackStatusEnded && ended.state.position_seconds == 10,
+      "Natural completion was not reflected in the playback state");
+  const auto replayed = playback(session.get(), PSPlaybackCommandPlay);
+  require(replayed.success && replayed.state.status == PSPlaybackStatusPlaying && replayed.state.position_seconds == 0,
+      "Play at the end did not restart the song");
+  const auto failed = open(session.get(), {folder.path / "missing.wav"});
+  require(failed.status == PSLoadStatusFailed &&
+      playback(session.get(), PSPlaybackCommandInspect).state.status == PSPlaybackStatusPlaying,
+      "Failed loading changed playback");
+  require(open(session.get(), {folder.path}).status == PSLoadStatusLoaded &&
+      playback(session.get(), PSPlaybackCommandInspect).state.status == PSPlaybackStatusStopped,
+      "Replacing a playing song did not leave the new song stopped");
+}
+
 void collections(const fs::path &fixtures) {
   auto session = backend();
   require(inspect(session.get()).status == PSLoadStatusEmpty, "New backend already had a song");
@@ -205,6 +287,9 @@ void projects() {
 void admission() {
   auto session = backend();
   Completion unused;
+  require(!ps_backend_playback(nullptr, PSPlaybackCommandInspect, PlaybackCompletion::receive, nullptr) &&
+      !ps_backend_playback(session.get(), PSPlaybackCommandInspect, nullptr, nullptr),
+      "Invalid playback API request was accepted");
   const char *empty = "";
   require(!ps_backend_open(session.get(), &empty, 1, nullptr, Completion::receive, &unused) &&
       !ps_backend_open(session.get(), &empty, 257, nullptr, Completion::receive, &unused) &&
@@ -235,7 +320,10 @@ void admission() {
   }
   if (accepted) queued.release();
   const bool overlapped = ps_backend_inspect(session.get(), Completion::receive, &unused);
+  const bool playback_overlap = ps_backend_playback(session.get(), PSPlaybackCommandPlay,
+      PlaybackCompletion::receive, nullptr);
   release.set_value();
+  require(!playback_overlap, "Playback overlapped a queued loading request");
   require(accepted && !overlapped, "Overlapping request was not rejected");
   const auto copied = Completion::wait(std::move(future));
   require(copied.status == PSLoadStatusLoaded && copied.names.front() == "Bass",
@@ -251,6 +339,7 @@ int main(int argc, char **argv) {
     else if (name == "configuration") configuration();
     else if (name == "projects") projects();
     else if (name == "admission") admission();
+    else if (name == "playback") playback_controls();
     else throw std::invalid_argument("Unknown backend test case");
   } catch (const std::exception &error) {
     std::cerr << error.what() << '\n';
