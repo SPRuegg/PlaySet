@@ -139,13 +139,18 @@ SongTiming crop(const TempoMap &tempo, const std::vector<TimeSignaturePoint> &me
 
 } // namespace
 
-AbletonTiming read_ableton_timing(const AbletonDocument &document, double audio_start_seconds, double audio_end_seconds) {
+TempoMap read_ableton_tempo(const AbletonDocument &document) {
+  const auto &master = master_track(ableton_live_set(document));
+  return read_tempo(master, xml_required_child(master_mixer(master), "Tempo"));
+}
+
+AbletonTiming read_ableton_timing(const AbletonDocument &document, TempoMap tempo,
+    double audio_start_seconds, double audio_end_seconds) {
   if (!std::isfinite(audio_start_seconds) || !std::isfinite(audio_end_seconds) ||
       audio_start_seconds < 0 || audio_end_seconds <= audio_start_seconds)
     throw std::invalid_argument("Audio timing requires a finite, positive arrangement range.");
   const auto &master = master_track(ableton_live_set(document));
   const auto &mixer = master_mixer(master);
-  auto tempo = read_tempo(master, xml_required_child(mixer, "Tempo"));
   const auto meters = read_meters(master, xml_required_child(mixer, "TimeSignature"));
   const auto start = tempo.beat_at(audio_start_seconds);
   const auto end = tempo.beat_at(audio_end_seconds);

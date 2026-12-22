@@ -8,10 +8,11 @@ Declared in `src/importing/ableton/ableton_audio.hpp`:
 
 ```cpp
 auto document = playset::detail::read_ableton_document(set_file);
-auto audio = playset::detail::read_ableton_audio(document, set_file);
+auto tempo = playset::detail::read_ableton_tempo(document);
+auto audio = playset::detail::read_ableton_audio(document, set_file, tempo);
 ```
 
-Supply the same `.als` path used to read the document. The importer looks at arrangement clips on audio tracks, leaving session clips and take lanes out of the collection. Empty audio tracks do not add stems.
+Supply the same `.als` path used to read the document and its original arrangement tempo map. You can read that map through [AbletonTiming](AbletonTiming.md). The importer looks at arrangement clips on audio tracks, leaving session clips and take lanes out of the collection. Empty audio tracks do not add stems.
 
 You receive these values:
 
@@ -37,7 +38,15 @@ For now, each audio track can contain one full-source, unwarped arrangement clip
 
 The importer rejects loops, source offsets, trimming, pitch changes, reverse playback, disabled clips, clip gain changes, fades, and clips that control the song tempo. Multiple clips on one audio track, staggered starts, and repeated references to the same source are also rejected. These checks prevent a clip edit from silently turning into different playback.
 
-Clip and loop lengths must match the decoded source duration within one source frame. That small allowance accommodates rounded numbers in the document without accepting meaningful trimming.
+### Reading clip positions
+
+An arrangement endpoint can be written in seconds or beats. You do not need to choose a format or check the application's version: the reader checks both interpretations against the opened sources. For beats, it uses the arrangement tempo map, including ramps and immediate tempo changes, to find the elapsed seconds.
+
+For example, an endpoint near beat 978 can describe about 445 seconds of audio. Comparing 978 directly with the file's duration would reject a complete clip. Converting it through the tempo map lets the reader compare the two durations in seconds.
+
+Every clip must agree on one interpretation, and its source loop endpoint must also match its complete decoded duration. Each duration comparison allows at most one source frame for rounded numbers in the document. The returned arrangement range is always in seconds, so timing and locators use the same playback origin.
+
+Sometimes both interpretations fit. If they describe the same positions within one source frame, either gives the same result. If they imply different positions, you receive an ambiguity error rather than a guessed start time. These checks support the two observed representations; they do not make arbitrary clip edits or every possible document layout supported.
 
 ## Failures and ownership
 

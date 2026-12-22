@@ -41,7 +41,7 @@ AbletonTiming read_master(std::string master, double start = 0, double end = 10)
     if (!output) throw std::runtime_error("Could not write timing fixture");
   }
   const auto document = read_ableton_document(file);
-  return read_ableton_timing(document, start, end);
+  return read_ableton_timing(document, read_ableton_tempo(document), start, end);
 }
 
 std::string manual(std::string_view tempo = "120", std::string_view meter = "201") {
