@@ -18,7 +18,7 @@ struct SongOpeningView: View {
                         Text(song.name).font(.headline).lineLimit(1).help(song.source.path)
                         Text("\(song.tracks.count) tracks · \(Int(song.sampleRate)) Hz · \(duration(song.duration))")
                             .font(.subheadline).foregroundStyle(.secondary)
-                        Text("Stopped").font(.caption).foregroundStyle(.secondary)
+                        Text(workspace.playback.status.rawValue).font(.caption).foregroundStyle(.secondary)
                     }
                 }
                 .padding(.horizontal, 24)

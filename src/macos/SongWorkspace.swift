@@ -21,11 +21,71 @@ final class SongWorkspace {
     private(set) var song: LoadedSong?
     private(set) var isLoading = false
     private var isPicking = false
+    private var isControlling = false
+    private(set) var playback = PlaybackState()
+    @ObservationIgnored private var playbackMonitor: Task<Void, Never>?
     var selection: LiveSetChoice?
     var alert: SongOpenAlert?
 
     var canOpen: Bool {
-        !isLoading && !isPicking && selection == nil && alert == nil
+        !isLoading && !isPicking && !isControlling && selection == nil && alert == nil
+    }
+
+    private var canControlPlayback: Bool { canOpen && playback.hasSong }
+    var canPlay: Bool { canControlPlayback && playback.status != .playing }
+    var canPause: Bool { canControlPlayback && playback.status == .playing }
+    var canStop: Bool {
+        canControlPlayback && (playback.status == .playing || playback.position > 0)
+    }
+
+    func play() { if canPlay { control(.play) } }
+    func pause() { if canPause { control(.pause) } }
+    func stop() { if canStop { control(.stop) } }
+
+    private func suspendMonitoring() -> Task<Void, Never>? {
+        let previous = playbackMonitor
+        previous?.cancel()
+        playbackMonitor = nil
+        return previous
+    }
+
+    private func monitorPlayback() {
+        guard let backend, song != nil, playback.status == .playing else { return }
+        playbackMonitor = Task { [weak self] in
+            while !Task.isCancelled {
+                let result = await backend.playback(.inspect)
+                guard !Task.isCancelled else { return }
+                guard self?.receivePlayback(result) == true else { return }
+                guard case let .updated(state) = result, state.status == .playing else { return }
+                do { try await Task.sleep(for: .milliseconds(100)) }
+                catch { return }
+            }
+        }
+    }
+
+    @discardableResult
+    private func receivePlayback(_ result: PlaybackResult) -> Bool {
+        switch result {
+        case let .updated(state):
+            playback = state
+            return true
+        case let .failed(message):
+            alert = SongOpenAlert(title: "Playback Failed", message: message)
+            return false
+        }
+    }
+
+    private func control(_ command: PlaybackCommand) {
+        guard let backend else { return }
+        isControlling = true
+        let previous = suspendMonitoring()
+        Task { [weak self] in
+            await previous?.value
+            let result = await backend.playback(command)
+            guard let self else { return }
+            self.isControlling = false
+            if self.receivePlayback(result) { self.monitorPlayback() }
+        }
     }
 
     func openSong() {
@@ -71,27 +131,28 @@ final class SongWorkspace {
             return
         }
         isLoading = true
-        let accepted = backend.open(sources, selectedSet: selectedSet) { [weak self] result in
-            Task { @MainActor [weak self] in
-                guard let self else { return }
-                self.isLoading = false
-                switch result {
-                case let .loaded(song, warnings):
-                    self.song = song
-                    if !warnings.isEmpty {
-                        self.alert = SongOpenAlert(title: "Song Opened with Warnings",
-                                                   message: warnings.joined(separator: "\n"))
-                    }
-                case let .selectionRequired(candidates):
-                    self.selection = LiveSetChoice(sources: sources, candidates: candidates)
-                case let .failed(message):
-                    self.showFailure(message)
+        let previous = suspendMonitoring()
+        Task { [weak self] in
+            await previous?.value
+            let result = await backend.load(sources, selectedSet: selectedSet)
+            guard let self else { return }
+            self.isLoading = false
+            switch result {
+            case let .loaded(song, warnings):
+                self.song = song
+                self.playback = PlaybackState()
+                self.playback.hasSong = true
+                self.playback.duration = song.duration
+                if !warnings.isEmpty {
+                    self.alert = SongOpenAlert(title: "Song Opened with Warnings",
+                                               message: warnings.joined(separator: "\n"))
                 }
+            case let .selectionRequired(candidates):
+                self.selection = LiveSetChoice(sources: sources, candidates: candidates)
+            case let .failed(message):
+                self.showFailure(message)
             }
-        }
-        if !accepted {
-            isLoading = false
-            showFailure("The open request could not be started. Please try again.")
+            self.monitorPlayback()
         }
     }
 

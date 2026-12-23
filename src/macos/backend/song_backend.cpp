@@ -132,7 +132,9 @@ struct Request {
   bool inspect = false;
   std::vector<fs::path> paths;
   std::optional<fs::path> selected;
-  PSLoadCompletion completion;
+  PSLoadCompletion completion = nullptr;
+  PSPlaybackCompletion playback_completion = nullptr;
+  PSPlaybackCommand command = PSPlaybackCommandInspect;
   void *context;
 };
 } // namespace
@@ -166,6 +168,44 @@ struct PSBackend {
     return true;
   }
 
+  void complete_request() {
+    std::lock_guard lock(mutex);
+    busy = false;
+  }
+
+  void playback(LoadedSong &song, const Request &request) {
+    PSPlaybackResult result{};
+    result.error = "Unable to complete the playback request.";
+    std::string error;
+    try {
+      if (song.transport) {
+        switch (request.command) {
+        case PSPlaybackCommandPlay: song.transport->play(); break;
+        case PSPlaybackCommandPause: song.transport->pause(); break;
+        case PSPlaybackCommandStop: song.transport->stop(); break;
+        case PSPlaybackCommandInspect: break;
+        }
+        const auto snapshot = song.transport->snapshot();
+        PSPlaybackStatus status = PSPlaybackStatusStopped;
+        switch (snapshot.status) {
+        case TransportStatus::stopped: status = PSPlaybackStatusStopped; break;
+        case TransportStatus::playing: status = PSPlaybackStatusPlaying; break;
+        case TransportStatus::paused: status = PSPlaybackStatusPaused; break;
+        case TransportStatus::ended: status = PSPlaybackStatusEnded; break;
+        }
+        result.state = {true, status, snapshot.position_seconds, snapshot.duration_seconds};
+      } else if (request.command != PSPlaybackCommandInspect) {
+        throw std::runtime_error("Open a song before using playback controls.");
+      }
+      result.success = true;
+      result.error = nullptr;
+    } catch (const std::exception &failure) {
+      try { error = failure.what(); result.error = error.c_str(); } catch (...) {}
+    } catch (...) {}
+    complete_request();
+    request.playback_completion(request.context, &result);
+  }
+
   void run() {
     LoadedSong current;
     while (true) {
@@ -175,6 +215,10 @@ struct PSBackend {
         ready.wait(lock, [this] { return closing || pending; });
         if (!pending) return;
         request = std::move(pending);
+      }
+      if (request->playback_completion) {
+        playback(current, *request);
+        continue;
       }
       Reply reply;
       // Keep an allocation-free failure available even when preparing a reply fails.
@@ -202,10 +246,7 @@ struct PSBackend {
           result = &reply.result;
         } catch (...) {}
       } catch (...) {}
-      {
-        std::lock_guard lock(mutex);
-        busy = false;
-      }
+      complete_request();
       request->completion(request->context, result);
     }
   }
@@ -240,6 +281,25 @@ bool ps_backend_inspect(PSBackend *backend, PSLoadCompletion completion, void *c
     auto request = std::make_unique<Request>();
     request->inspect = true;
     request->completion = completion;
+    request->context = context;
+    return backend->submit(std::move(request));
+  } catch (...) { return false; }
+}
+
+bool ps_backend_playback(PSBackend *backend, PSPlaybackCommand command,
+                         PSPlaybackCompletion completion, void *context) {
+  if (!backend || !completion) return false;
+  switch (command) {
+  case PSPlaybackCommandInspect:
+  case PSPlaybackCommandPlay:
+  case PSPlaybackCommandPause:
+  case PSPlaybackCommandStop: break;
+  default: return false;
+  }
+  try {
+    auto request = std::make_unique<Request>();
+    request->command = command;
+    request->playback_completion = completion;
     request->context = context;
     return backend->submit(std::move(request));
   } catch (...) { return false; }

@@ -21,6 +21,11 @@ struct PlaySetApp: App {
                     .keyboardShortcut("o", modifiers: .command)
                     .disabled(!workspace.canOpen)
             }
+            CommandMenu("Playback") {
+                Button("Play", action: workspace.play).disabled(!workspace.canPlay)
+                Button("Pause", action: workspace.pause).disabled(!workspace.canPause)
+                Button("Stop", action: workspace.stop).disabled(!workspace.canStop)
+            }
         }
     }
 }

@@ -53,11 +53,39 @@ typedef struct PSLoadResult {
   size_t warning_count;
 } PSLoadResult;
 
+typedef enum PSPlaybackStatus {
+  PSPlaybackStatusStopped,
+  PSPlaybackStatusPlaying,
+  PSPlaybackStatusPaused,
+  PSPlaybackStatusEnded
+} PSPlaybackStatus;
+
+typedef enum PSPlaybackCommand {
+  PSPlaybackCommandInspect,
+  PSPlaybackCommandPlay,
+  PSPlaybackCommandPause,
+  PSPlaybackCommandStop
+} PSPlaybackCommand;
+
+typedef struct PSPlaybackState {
+  bool has_song;
+  PSPlaybackStatus status;
+  double position_seconds;
+  double duration_seconds;
+} PSPlaybackState;
+
+typedef struct PSPlaybackResult {
+  bool success;
+  PSPlaybackState state;
+  const char *error;
+} PSPlaybackResult;
+
 // Results and their pointers are read-only and valid only during the callback.
 // Callbacks run on the backend worker. Copy what you need before returning;
 // dispatch UI work to the main thread and never destroy the backend here.
 // Callbacks must not throw. Keep context alive until the callback returns.
 typedef void (*PSLoadCompletion)(void *context, const PSLoadResult *result);
+typedef void (*PSPlaybackCompletion)(void *context, const PSPlaybackResult *result);
 
 PSBackend *ps_backend_create(void);
 // Waits for accepted work and releases playback on its owning worker thread.
@@ -69,6 +97,11 @@ void ps_backend_destroy(PSBackend *backend);
 bool ps_backend_open(PSBackend *backend, const char *const *paths, size_t count,
                      const char *selected_set, PSLoadCompletion completion, void *context);
 bool ps_backend_inspect(PSBackend *backend, PSLoadCompletion completion, void *context);
+
+// Uses the same worker and callback lifetime rules as loading. Inspect returns
+// only playback state, without copying tracks or artwork. Commands require a song.
+bool ps_backend_playback(PSBackend *backend, PSPlaybackCommand command,
+                         PSPlaybackCompletion completion, void *context);
 
 #ifdef __cplusplus
 }
