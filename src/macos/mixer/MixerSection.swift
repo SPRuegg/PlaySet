@@ -1,0 +1,141 @@
+import AppKit
+import SwiftUI
+
+struct MixerSection: View {
+    let isEnabled: Bool
+    @State private var trackVolumes = Array(repeating: 1.0, count: 10)
+    @State private var masterVolume = 1.0
+    @State private var scrollPosition = ScrollPosition(edge: .leading)
+    @State private var scrollMetrics = ScrollMetrics()
+    @State private var scrollDragOrigin: CGFloat?
+    @State private var hoverLocation: CGPoint?
+    @State private var hoveredFader: Int?
+    @State private var isAdjustingFader = false
+    @GestureState private var isPanning = false
+    @FocusState private var focusedFader: Int?
+    @FocusState private var isMixerFocused: Bool
+
+    var body: some View {
+        GeometryReader { geometry in
+            let stripHeight = geometry.size.height
+
+            ScrollViewReader { scroller in
+                HStack(alignment: .top, spacing: 0) {
+                    ScrollView(.horizontal) {
+                        HStack(spacing: 0) {
+                            ForEach(trackVolumes.indices, id: \.self) { index in
+                                Fader(name: "Track \(index + 1)", level: $trackVolumes[index],
+                                      focus: $focusedFader, focusIndex: index,
+                                      onDragStateChange: { isAdjustingFader = $0 },
+                                      onHoverStateChange: { setHoveredFader(index, hovered: $0) })
+                                    .disabled(!isEnabled)
+                                    .id(index)
+                            }
+                        }
+                        .frame(height: stripHeight)
+                        .contentShape(Rectangle())
+                        .gesture(panGesture, including: canScroll ? .all : .subviews)
+                    }
+                    .scrollIndicators(.hidden)
+                    .scrollPosition($scrollPosition)
+                    .onScrollGeometryChange(for: ScrollMetrics.self) { geometry in
+                        ScrollMetrics(offset: geometry.contentOffset.x,
+                                      maximumOffset: max(0, geometry.contentSize.width - geometry.containerSize.width),
+                                      viewportWidth: geometry.containerSize.width)
+                    } action: { _, metrics in
+                        scrollMetrics = metrics
+                    }
+                    .onChange(of: isPanning) { _, active in
+                        if !active { scrollDragOrigin = nil }
+                    }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .accessibilityLabel("Track faders")
+
+                    Rectangle()
+                        .fill(Color(white: 56 / 255))
+                        .frame(width: 1)
+
+                    Fader(name: "Master", level: $masterVolume,
+                          focus: $focusedFader, focusIndex: trackVolumes.count,
+                          onDragStateChange: { isAdjustingFader = $0 },
+                          onHoverStateChange: { setHoveredFader(trackVolumes.count, hovered: $0) })
+                        .frame(height: stripHeight)
+                        .disabled(!isEnabled)
+                }
+                .onContinuousHover { phase in
+                    switch phase {
+                    case let .active(location):
+                        hoverLocation = location
+                    case .ended:
+                        hoverLocation = nil
+                    }
+                    updateCursor()
+                }
+                .onChange(of: isDragging) { _, _ in updateCursor() }
+                .onChange(of: isEnabled) { _, _ in updateCursor() }
+                .onChange(of: hoveredFader) { _, _ in updateCursor() }
+                .onChange(of: scrollMetrics) { _, _ in updateCursor() }
+                .onDisappear {
+                    if hoverLocation != nil || isDragging { NSCursor.arrow.set() }
+                }
+                .focusable()
+                .focused($isMixerFocused)
+                .focusEffectDisabled()
+                .defaultFocus($isMixerFocused, true)
+                .onKeyPress(keys: [.tab], phases: .down) { press in
+                    guard isEnabled else { return .ignored }
+                    let count = trackVolumes.count + 1
+                    let step = press.modifiers.contains(.shift) ? -1 : 1
+                    let next: Int
+                    if let current = focusedFader {
+                        next = (current + step + count) % count
+                    } else {
+                        next = step > 0 ? 0 : count - 1
+                    }
+                    if trackVolumes.indices.contains(next) { scroller.scrollTo(next) }
+                    focusedFader = next
+                    return .handled
+                }
+            }
+        }
+    }
+
+    private var isDragging: Bool { isPanning || isAdjustingFader }
+
+    private var canScroll: Bool { scrollMetrics.maximumOffset > 0 }
+
+    private func setHoveredFader(_ index: Int, hovered: Bool) {
+        if hovered {
+            hoveredFader = index
+        } else if hoveredFader == index {
+            hoveredFader = nil
+        }
+    }
+
+    private func updateCursor() {
+        if isDragging {
+            NSCursor.closedHand.set()
+        } else if let location = hoverLocation,
+                  (isEnabled && hoveredFader != nil) || (canScroll && location.x < scrollMetrics.viewportWidth) {
+            NSCursor.openHand.set()
+        } else {
+            NSCursor.arrow.set()
+        }
+    }
+
+    private var panGesture: some Gesture {
+        DragGesture(minimumDistance: 4, coordinateSpace: .global)
+            .updating($isPanning) { _, active, _ in active = true }
+            .onChanged { event in
+                if scrollDragOrigin == nil { scrollDragOrigin = scrollMetrics.offset }
+                let requested = (scrollDragOrigin ?? scrollMetrics.offset) - event.translation.width
+                scrollPosition.scrollTo(x: min(scrollMetrics.maximumOffset, max(0, requested)))
+            }
+    }
+}
+
+private struct ScrollMetrics: Equatable {
+    var offset: CGFloat = 0
+    var maximumOffset: CGFloat = 0
+    var viewportWidth: CGFloat = 0
+}

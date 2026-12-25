@@ -108,6 +108,9 @@ set(PLAYSET_MACOS_SOURCES
   "${CMAKE_CURRENT_SOURCE_DIR}/backend/SongBackend.swift"
   "${CMAKE_CURRENT_SOURCE_DIR}/SongWorkspace.swift"
   "${CMAKE_CURRENT_SOURCE_DIR}/SongOpeningView.swift"
+  "${CMAKE_CURRENT_SOURCE_DIR}/mixer/MixerSection.swift"
+  "${CMAKE_CURRENT_SOURCE_DIR}/mixer/Fader.swift"
+  "${CMAKE_CURRENT_SOURCE_DIR}/mixer/FaderScale.swift"
 )
 
 set(PLAYSET_SWIFTC_FLAGS
