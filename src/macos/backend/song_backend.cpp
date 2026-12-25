@@ -135,6 +135,10 @@ struct Request {
   PSLoadCompletion completion = nullptr;
   PSPlaybackCompletion playback_completion = nullptr;
   PSPlaybackCommand command = PSPlaybackCommandInspect;
+  PSVolumeCompletion volume_completion = nullptr;
+  bool master_volume = false;
+  size_t track_id = 0;
+  double volume = 1;
   void *context;
 };
 } // namespace
@@ -206,6 +210,24 @@ struct PSBackend {
     request.playback_completion(request.context, &result);
   }
 
+  void set_volume(LoadedSong &song, const Request &request) {
+    PSVolumeResult result{};
+    result.error = "Unable to complete the volume request.";
+    std::string error;
+    try {
+      if (!song.transport) throw std::runtime_error("Open a song before adjusting volume.");
+      if (request.master_volume) song.transport->set_master_volume(request.volume);
+      else song.transport->set_track_volume(request.track_id, request.volume);
+      result.success = true;
+      result.volume = request.volume;
+      result.error = nullptr;
+    } catch (const std::exception &failure) {
+      try { error = failure.what(); result.error = error.c_str(); } catch (...) {}
+    } catch (...) {}
+    complete_request();
+    request.volume_completion(request.context, &result);
+  }
+
   void run() {
     LoadedSong current;
     while (true) {
@@ -215,6 +237,10 @@ struct PSBackend {
         ready.wait(lock, [this] { return closing || pending; });
         if (!pending) return;
         request = std::move(pending);
+      }
+      if (request->volume_completion) {
+        set_volume(current, *request);
+        continue;
       }
       if (request->playback_completion) {
         playback(current, *request);
@@ -303,4 +329,30 @@ bool ps_backend_playback(PSBackend *backend, PSPlaybackCommand command,
     request->context = context;
     return backend->submit(std::move(request));
   } catch (...) { return false; }
+}
+
+namespace {
+bool submit_volume(PSBackend *backend, bool master, size_t track_id, double volume,
+                    PSVolumeCompletion completion, void *context) {
+  if (!backend || !completion) return false;
+  try {
+    auto request = std::make_unique<Request>();
+    request->master_volume = master;
+    request->track_id = track_id;
+    request->volume = volume;
+    request->volume_completion = completion;
+    request->context = context;
+    return backend->submit(std::move(request));
+  } catch (...) { return false; }
+}
+}
+
+bool ps_backend_set_track_volume(PSBackend *backend, size_t track_id, double volume,
+                                 PSVolumeCompletion completion, void *context) {
+  return submit_volume(backend, false, track_id, volume, completion, context);
+}
+
+bool ps_backend_set_master_volume(PSBackend *backend, double volume,
+                                  PSVolumeCompletion completion, void *context) {
+  return submit_volume(backend, true, 0, volume, completion, context);
 }

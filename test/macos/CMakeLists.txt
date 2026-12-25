@@ -13,8 +13,48 @@ set_target_properties(native_song_backend_test PROPERTIES
   CXX_EXTENSIONS OFF)
 target_compile_options(native_song_backend_test PRIVATE -Wall -Wextra -Wpedantic)
 add_dependencies(native_song_backend_test playset_test_fixtures)
-foreach(case IN ITEMS collections configuration projects admission playback)
+foreach(case IN ITEMS collections configuration projects admission playback volumes volume_failures)
   add_test(NAME macos.song_backend_${case} COMMAND native_song_backend_test "${case}"
     "${PROJECT_BINARY_DIR}/test/fixtures")
   set_tests_properties(macos.song_backend_${case} PROPERTIES TIMEOUT 30)
 endforeach()
+
+# This adapter test links silent output and never opens an audio device or a window.
+add_library(native_swift_backend_support SHARED
+  "${PROJECT_SOURCE_DIR}/src/macos/backend/song_backend.cpp" playback_output.cpp)
+target_include_directories(native_swift_backend_support PRIVATE
+  "${PROJECT_SOURCE_DIR}/src/macos/backend")
+target_link_libraries(native_swift_backend_support PRIVATE PlaySet::Importing PlaySet::SongPlayback
+  "${NATIVE_TEST_IMAGEIO}" "${NATIVE_TEST_COREGRAPHICS}" "${NATIVE_TEST_COREFOUNDATION}")
+set_target_properties(native_swift_backend_support PROPERTIES CXX_EXTENSIONS OFF)
+target_compile_options(native_swift_backend_support PRIVATE -Wall -Wextra -Wpedantic)
+
+find_program(NATIVE_TEST_XCRUN xcrun REQUIRED)
+if(CMAKE_OSX_ARCHITECTURES)
+  set(NATIVE_SWIFT_TEST_ARCH "${CMAKE_OSX_ARCHITECTURES}")
+else()
+  set(NATIVE_SWIFT_TEST_ARCH "${CMAKE_SYSTEM_PROCESSOR}")
+endif()
+set(NATIVE_SWIFT_TEST_BINARY "${CMAKE_CURRENT_BINARY_DIR}/$<CONFIG>/song_backend_swift_test")
+add_custom_command(OUTPUT "${NATIVE_SWIFT_TEST_BINARY}"
+  COMMAND "${CMAKE_COMMAND}" -E make_directory "${CMAKE_CURRENT_BINARY_DIR}/$<CONFIG>"
+  COMMAND "${NATIVE_TEST_XCRUN}" --sdk macosx swiftc -parse-as-library -swift-version 6
+    -target "${NATIVE_SWIFT_TEST_ARCH}-apple-macosx15.0"
+    "$<$<BOOL:${CMAKE_COMPILE_WARNING_AS_ERROR}>:-warnings-as-errors>"
+    "$<IF:$<CONFIG:Debug>,-Onone,-O>"
+    -import-objc-header "${PROJECT_SOURCE_DIR}/src/macos/backend/song_backend.h"
+    "${PROJECT_SOURCE_DIR}/src/macos/backend/SongBackend.swift"
+    "${CMAKE_CURRENT_SOURCE_DIR}/song_backend_swift_test.swift"
+    "$<TARGET_FILE:native_swift_backend_support>"
+    -Xlinker -rpath -Xlinker "$<TARGET_FILE_DIR:native_swift_backend_support>"
+    -o "${NATIVE_SWIFT_TEST_BINARY}"
+  DEPENDS native_swift_backend_support
+    "${PROJECT_SOURCE_DIR}/src/macos/backend/song_backend.h"
+    "${PROJECT_SOURCE_DIR}/src/macos/backend/SongBackend.swift"
+    "${CMAKE_CURRENT_SOURCE_DIR}/song_backend_swift_test.swift"
+  VERBATIM COMMAND_EXPAND_LISTS)
+add_custom_target(native_swift_backend_test ALL DEPENDS "${NATIVE_SWIFT_TEST_BINARY}")
+add_dependencies(native_swift_backend_test playset_test_fixtures fingerprint_test_fixtures)
+add_test(NAME macos.song_backend_swift COMMAND "${NATIVE_SWIFT_TEST_BINARY}"
+  "${PROJECT_BINARY_DIR}/test/fixtures")
+set_tests_properties(macos.song_backend_swift PROPERTIES TIMEOUT 30)

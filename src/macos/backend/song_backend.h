@@ -80,12 +80,19 @@ typedef struct PSPlaybackResult {
   const char *error;
 } PSPlaybackResult;
 
+typedef struct PSVolumeResult {
+  bool success;
+  double volume;
+  const char *error;
+} PSVolumeResult;
+
 // Results and their pointers are read-only and valid only during the callback.
 // Callbacks run on the backend worker. Copy what you need before returning;
 // dispatch UI work to the main thread and never destroy the backend here.
 // Callbacks must not throw. Keep context alive until the callback returns.
 typedef void (*PSLoadCompletion)(void *context, const PSLoadResult *result);
 typedef void (*PSPlaybackCompletion)(void *context, const PSPlaybackResult *result);
+typedef void (*PSVolumeCompletion)(void *context, const PSVolumeResult *result);
 
 PSBackend *ps_backend_create(void);
 // Waits for accepted work and releases playback on its owning worker thread.
@@ -102,6 +109,14 @@ bool ps_backend_inspect(PSBackend *backend, PSLoadCompletion completion, void *c
 // only playback state, without copying tracks or artwork. Commands require a song.
 bool ps_backend_playback(PSBackend *backend, PSPlaybackCommand command,
                          PSPlaybackCompletion completion, void *context);
+
+// Volume requests use the same worker and admission rules as playback requests.
+// Accepted requests report invalid track IDs or levels through the callback.
+// Levels range from 0 (silence) through 1 (original volume).
+bool ps_backend_set_track_volume(PSBackend *backend, size_t track_id, double volume,
+                                 PSVolumeCompletion completion, void *context);
+bool ps_backend_set_master_volume(PSBackend *backend, double volume,
+                                  PSVolumeCompletion completion, void *context);
 
 #ifdef __cplusplus
 }

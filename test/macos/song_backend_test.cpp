@@ -10,7 +10,9 @@
 #include <fstream>
 #include <future>
 #include <iostream>
+#include <limits>
 #include <memory>
+#include <optional>
 #include <string>
 #include <thread>
 #include <vector>
@@ -132,6 +134,116 @@ PlaybackReply playback(PSBackend *backend, PSPlaybackCommand command) {
   completion.release();
   require(future.wait_for(10s) == std::future_status::ready, "Playback request did not complete");
   return future.get();
+}
+
+struct VolumeReply {
+  bool success;
+  double volume;
+  std::string error;
+  std::thread::id thread;
+};
+
+struct VolumeCompletion {
+  std::promise<VolumeReply> promise;
+  static void receive(void *context, const PSVolumeResult *result) {
+    std::unique_ptr<VolumeCompletion> completion(static_cast<VolumeCompletion *>(context));
+    try {
+      completion->promise.set_value({result->success, result->volume,
+          result->error ? result->error : "", std::this_thread::get_id()});
+    } catch (...) { completion->promise.set_exception(std::current_exception()); }
+  }
+};
+
+VolumeReply volume(PSBackend *backend, double level, std::optional<size_t> track = std::nullopt) {
+  auto completion = std::make_unique<VolumeCompletion>();
+  auto future = completion->promise.get_future();
+  const bool accepted = track
+      ? ps_backend_set_track_volume(backend, *track, level, VolumeCompletion::receive, completion.get())
+      : ps_backend_set_master_volume(backend, level, VolumeCompletion::receive, completion.get());
+  require(accepted, "Volume request was not accepted");
+  completion.release();
+  require(future.wait_for(10s) == std::future_status::ready, "Volume request did not complete");
+  return future.get();
+}
+
+void volumes() {
+  TempFolder folder;
+  write_pcm_wav(folder.path / "Bass.wav", 8000, 1, 16, 80000);
+  write_pcm_wav(folder.path / "Piano.wav", 8000, 1, 16, 80000);
+  Transport original(prepare_stems(folder.path));
+  original.set_track_volume(0, 0.25);
+  original.set_track_volume(1, 0.75);
+  original.set_track_muted(0, true);
+  original.set_track_solo(1, true);
+  original.set_master_volume(0.375);
+  original.set_master_muted(true);
+  SongConfigurationCapture capture(original, folder.path);
+  const auto saved_file = folder.path / "Saved.plsong";
+  save_song_configuration(saved_file, capture.capture());
+
+  auto session = backend();
+  const auto loaded = open(session.get(), {saved_file});
+  require(loaded.volumes == std::vector<double>({0.25, 0.75}) && loaded.master_volume == 0.375,
+      "Saved volume settings were not restored");
+  const auto silent = volume(session.get(), 0, 0);
+  require(silent.success && silent.volume == 0 && silent.thread == loaded.thread &&
+      silent.thread != std::this_thread::get_id(), "Track volume did not use the owning worker");
+  require(volume(session.get(), 0.8).success, "Stopped master adjustment failed");
+  auto settings = inspect(session.get());
+  require(settings.stopped && settings.volumes == std::vector<double>({0, 0.75}) &&
+      settings.master_volume == 0.8 && settings.muted == loaded.muted &&
+      settings.solo == loaded.solo && settings.master_muted, "Volume changed unrelated settings");
+
+  require(playback(session.get(), PSPlaybackCommandPlay).success, "Play failed");
+  advance_native_output(8000);
+  require(volume(session.get(), 0.5, 1).success && volume(session.get(), 0.2).success,
+      "Live adjustment failed");
+  auto state = playback(session.get(), PSPlaybackCommandInspect).state;
+  require(state.status == PSPlaybackStatusPlaying && state.position_seconds == 1,
+      "Live volume adjustment changed transport state or position");
+  require(playback(session.get(), PSPlaybackCommandPause).success, "Pause failed");
+  require(volume(session.get(), 1, 0).success && volume(session.get(), 1).success,
+      "Paused reset to original volume failed");
+  settings = inspect(session.get());
+  state = playback(session.get(), PSPlaybackCommandInspect).state;
+  require(settings.volumes == std::vector<double>({1, 0.5}) && settings.master_volume == 1 &&
+      state.status == PSPlaybackStatusPaused && state.position_seconds == 1,
+      "Paused volume reset changed another track or the retained position");
+  require(playback(session.get(), PSPlaybackCommandStop).success && volume(session.get(), 0).success,
+      "Stopped master silence failed");
+  require(inspect(session.get()).master_volume == 0, "Master did not reach silence");
+  require(open(session.get(), {folder.path / "missing.wav"}).status == PSLoadStatusFailed &&
+      inspect(session.get()).master_volume == 0, "Failed loading discarded volume edits");
+  const auto replacement = open(session.get(), {folder.path / "Piano.wav"});
+  require(replacement.volumes == std::vector<double>({1}) && replacement.master_volume == 1,
+      "A replacement inherited the previous song's volume settings");
+}
+
+void volume_failures() {
+  auto session = backend();
+  require(!volume(session.get(), 0.5).success && !volume(session.get(), 0.5, 0).success,
+      "Volume was accepted without a song");
+  TempFolder folder;
+  write_pcm_wav(folder.path / "Bass.wav", 8000, 1, 16, 8000);
+  require(open(session.get(), {folder.path}).status == PSLoadStatusLoaded, "Loading failed");
+  for (const auto level : {-0.01, 1.01, std::numeric_limits<double>::quiet_NaN(),
+       std::numeric_limits<double>::infinity(), -std::numeric_limits<double>::infinity()}) {
+    const auto track = volume(session.get(), level, 0);
+    const auto master = volume(session.get(), level);
+    require(!track.success && !track.error.empty() && !master.success && !master.error.empty(),
+        "An invalid level did not report failure");
+  }
+  const auto unknown = volume(session.get(), 0.5, 1);
+  require(!unknown.success && !unknown.error.empty(), "Unknown track was accepted");
+  const auto unchanged = inspect(session.get());
+  require(unchanged.volumes == std::vector<double>({1}) && unchanged.master_volume == 1 && unchanged.stopped,
+      "Rejected volume edits changed the song");
+  const auto ignore = [](void *, const PSVolumeResult *) {};
+  require(!ps_backend_set_track_volume(nullptr, 0, 1, ignore, nullptr) &&
+      !ps_backend_set_master_volume(nullptr, 1, ignore, nullptr) &&
+      !ps_backend_set_track_volume(session.get(), 0, 1, nullptr, nullptr) &&
+      !ps_backend_set_master_volume(session.get(), 1, nullptr, nullptr),
+      "Invalid volume API arguments were accepted");
 }
 
 void playback_controls() {
@@ -322,7 +434,11 @@ void admission() {
   const bool overlapped = ps_backend_inspect(session.get(), Completion::receive, &unused);
   const bool playback_overlap = ps_backend_playback(session.get(), PSPlaybackCommandPlay,
       PlaybackCompletion::receive, nullptr);
+  const auto ignore_volume = [](void *, const PSVolumeResult *) {};
+  const bool track_overlap = ps_backend_set_track_volume(session.get(), 0, 0.5, ignore_volume, nullptr);
+  const bool master_overlap = ps_backend_set_master_volume(session.get(), 0.5, ignore_volume, nullptr);
   release.set_value();
+  require(!track_overlap && !master_overlap, "Volume overlapped a queued loading request");
   require(!playback_overlap, "Playback overlapped a queued loading request");
   require(accepted && !overlapped, "Overlapping request was not rejected");
   const auto copied = Completion::wait(std::move(future));
@@ -340,6 +456,8 @@ int main(int argc, char **argv) {
     else if (name == "projects") projects();
     else if (name == "admission") admission();
     else if (name == "playback") playback_controls();
+    else if (name == "volumes") volumes();
+    else if (name == "volume_failures") volume_failures();
     else throw std::invalid_argument("Unknown backend test case");
   } catch (const std::exception &error) {
     std::cerr << error.what() << '\n';

@@ -137,6 +137,57 @@ private nonisolated func finishPlaybackRequest(
     }
 }
 
+enum VolumeTarget: Hashable, Sendable {
+    case track(Int)
+    case master
+}
+
+enum VolumeResult: Sendable {
+    case applied(Double)
+    case failed(String)
+}
+
+private final class VolumeCompletion: Sendable {
+    let continuation: CheckedContinuation<VolumeResult, Never>
+
+    init(_ continuation: CheckedContinuation<VolumeResult, Never>) {
+        self.continuation = continuation
+    }
+}
+
+private nonisolated func finishVolumeRequest(
+    _ context: UnsafeMutableRawPointer?, _ result: UnsafePointer<PSVolumeResult>?
+) {
+    guard let context, let result else { return }
+    let completion = Unmanaged<VolumeCompletion>.fromOpaque(context).takeRetainedValue()
+    let value = result.pointee
+    if value.success {
+        completion.continuation.resume(returning: .applied(value.volume))
+    } else {
+        completion.continuation.resume(returning: .failed(
+            value.error.map { String(cString: $0) } ?? "The volume request failed."))
+    }
+}
+
+// Actor methods can interleave at await points; hold admission until the native callback finishes.
+private actor BackendRequestGate {
+    private var busy = false
+    private var waiting: [CheckedContinuation<Void, Never>] = []
+
+    func acquire() async {
+        if !busy {
+            busy = true
+            return
+        }
+        await withCheckedContinuation { waiting.append($0) }
+    }
+
+    func release() {
+        if waiting.isEmpty { busy = false }
+        else { waiting.removeFirst().resume() }
+    }
+}
+
 private struct NativeBackendPointer: @unchecked Sendable {
     // The C API synchronizes requests and confines playback to its worker.
     let value: OpaquePointer
@@ -160,6 +211,7 @@ private nonisolated func finishOpeningSong(
 
 final class SongBackend: Sendable {
     private let native: NativeBackendPointer
+    private let requests = BackendRequestGate()
 
     init?() {
         guard let pointer = ps_backend_create() else { return nil }
@@ -174,7 +226,8 @@ final class SongBackend: Sendable {
     }
 
     func load(_ sources: [URL], selectedSet: URL? = nil) async -> SongOpenResult {
-        await withCheckedContinuation { continuation in
+        await requests.acquire()
+        let result: SongOpenResult = await withCheckedContinuation { continuation in
             let accepted = open(sources, selectedSet: selectedSet) {
                 continuation.resume(returning: $0)
             }
@@ -182,16 +235,44 @@ final class SongBackend: Sendable {
                 continuation.resume(returning: .failed("The open request could not be started. Please try again."))
             }
         }
+        await requests.release()
+        return result
     }
 
     func playback(_ command: PlaybackCommand) async -> PlaybackResult {
-        await withCheckedContinuation { continuation in
+        await requests.acquire()
+        let result: PlaybackResult = await withCheckedContinuation { continuation in
             let context = Unmanaged.passRetained(PlaybackCompletion(continuation))
             if !ps_backend_playback(native.value, command.native, finishPlaybackRequest, context.toOpaque()) {
                 context.release()
                 continuation.resume(returning: .failed("The playback request could not be started. Please try again."))
             }
         }
+        await requests.release()
+        return result
+    }
+
+    func setVolume(_ target: VolumeTarget, to level: Double) async -> VolumeResult {
+        if case let .track(id) = target, id < 0 { return .failed("Unknown track ID.") }
+        await requests.acquire()
+        let result: VolumeResult = await withCheckedContinuation { continuation in
+            let context = Unmanaged.passRetained(VolumeCompletion(continuation))
+            let accepted: Bool
+            switch target {
+            case let .track(id):
+                accepted = ps_backend_set_track_volume(native.value, id, level,
+                                                       finishVolumeRequest, context.toOpaque())
+            case .master:
+                accepted = ps_backend_set_master_volume(native.value, level,
+                                                        finishVolumeRequest, context.toOpaque())
+            }
+            if !accepted {
+                context.release()
+                continuation.resume(returning: .failed("The volume request could not be started. Please try again."))
+            }
+        }
+        await requests.release()
+        return result
     }
 
     private func open(_ sources: [URL], selectedSet: URL? = nil,
