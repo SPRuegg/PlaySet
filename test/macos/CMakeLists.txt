@@ -13,7 +13,7 @@ set_target_properties(native_song_backend_test PROPERTIES
   CXX_EXTENSIONS OFF)
 target_compile_options(native_song_backend_test PRIVATE -Wall -Wextra -Wpedantic)
 add_dependencies(native_song_backend_test playset_test_fixtures)
-foreach(case IN ITEMS collections configuration projects admission playback)
+foreach(case IN ITEMS collections configuration projects admission playback volumes volume_failures)
   add_test(NAME macos.song_backend_${case} COMMAND native_song_backend_test "${case}"
     "${PROJECT_BINARY_DIR}/test/fixtures")
   set_tests_properties(macos.song_backend_${case} PROPERTIES TIMEOUT 30)

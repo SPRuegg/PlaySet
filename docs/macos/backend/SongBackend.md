@@ -58,6 +58,16 @@ To check playback without changing it, use `PSPlaybackCommandInspect`. Its resul
 
 Playback requests share the loading API's admission rules: only one request can be pending or executing. Wait for each callback before submitting the next request. A rejected request returns `false` without calling your callback. An accepted request calls it exactly once, including when playback fails. Copy the result and any error text before returning, just as you do for a loading result.
 
+## Adjusting volume
+
+Use `ps_backend_set_track_volume()` with a track ID to change one track, or `ps_backend_set_master_volume()` to change the combined output. Both accept levels from `0` for silence through `1` for the original volume. Setting `1` also resets a fader to its original level.
+
+These requests run on the song's owning worker, just like transport commands. You can adjust levels while playback is playing, paused, or stopped. They use the transport's existing smoothing and resume behavior, and leave mute, solo, position, and other tracks unchanged.
+
+An accepted request returns a `PSVolumeResult` through your callback. A successful result includes the applied level. Without a loaded song, or with an unknown track ID, a non-finite level, or a level outside the supported range, you receive an error and the settings stay unchanged. Copy any error text before returning from the callback.
+
+Volume requests share the same single-request admission rule as loading and playback. Wait for a request to complete before submitting the next one. Before replacing a song, finish any volume requests intended for it so those changes cannot reach the replacement instead. You can use `ps_backend_inspect()` to read the current track and master settings afterward.
+
 ## Preserving the current song
 
 A replacement is fully prepared, including its result summary, before the backend exchanges it for the current song. Missing files, invalid collections, fingerprint mismatches, selection requests, or failed preparation leave the previous song owned by the backend.
