@@ -166,6 +166,129 @@ VolumeReply volume(PSBackend *backend, double level, std::optional<size_t> track
   return future.get();
 }
 
+struct MixerReply {
+  bool success;
+  std::vector<bool> muted, solo;
+  std::string error;
+  std::thread::id thread;
+};
+
+struct MixerCompletion {
+  std::promise<MixerReply> promise;
+  static void receive(void *context, const PSTrackMixerResult *result) {
+    std::unique_ptr<MixerCompletion> completion(static_cast<MixerCompletion *>(context));
+    try {
+      MixerReply reply{result->success, {}, {}, result->error ? result->error : "",
+          std::this_thread::get_id()};
+      for (size_t i = 0; i < result->track_count; ++i) {
+        require(result->tracks[i].id == i, "Mixer result lost track order");
+        reply.muted.push_back(result->tracks[i].muted);
+        reply.solo.push_back(result->tracks[i].solo);
+      }
+      completion->promise.set_value(std::move(reply));
+    } catch (...) { completion->promise.set_exception(std::current_exception()); }
+  }
+};
+
+MixerReply mixer(PSBackend *backend, PSTrackMixerCommand command, size_t id, bool enabled) {
+  auto completion = std::make_unique<MixerCompletion>();
+  auto future = completion->promise.get_future();
+  require(ps_backend_set_track_mixer(backend, command, id, enabled, MixerCompletion::receive, completion.get()),
+      "Mixer request was not accepted");
+  completion.release();
+  require(future.wait_for(10s) == std::future_status::ready, "Mixer request did not complete");
+  return future.get();
+}
+
+void track_mixer() {
+  TempFolder folder;
+  for (const auto *name : {"Bass.wav", "Keys.wav", "Piano.wav"})
+    write_pcm_wav(folder.path / name, 8000, 1, 16, 80000);
+  Transport original(prepare_stems(folder.path));
+  original.set_track_volume(0, 0.25);
+  original.set_track_muted(0, true);
+  const TrackId selected[] = {0, 1};
+  original.set_tracks_soli(selected, true);
+  original.set_master_volume(0.375);
+  original.set_master_muted(true);
+  SongConfigurationCapture capture(original, folder.path);
+  const auto file = folder.path / "Saved.plsong";
+  save_song_configuration(file, capture.capture());
+  auto session = backend();
+  const auto saved = open(session.get(), {file});
+  require(saved.muted == std::vector<bool>({true, false, false}) &&
+      saved.solo == std::vector<bool>({true, true, false}), "Saved mixer flags were not restored");
+
+  const auto exclusive = mixer(session.get(), PSTrackMixerCommandSolo, 2, true);
+  require(exclusive.success && exclusive.thread == saved.thread &&
+      exclusive.thread != std::this_thread::get_id() && exclusive.muted == saved.muted &&
+      exclusive.solo == std::vector<bool>({false, false, true}), "Exclusive Solo or worker ownership failed");
+  require(inspect(session.get()).solo == exclusive.solo, "Solo result disagreed with playback settings");
+  const auto additive = mixer(session.get(), PSTrackMixerCommandSoli, 0, true);
+  require(additive.success && additive.muted == saved.muted &&
+      additive.solo == std::vector<bool>({true, false, true}), "Soli replaced existing selections or unmuted a track");
+  require(inspect(session.get()).solo == additive.solo, "Soli result disagreed with playback settings");
+  require(mixer(session.get(), PSTrackMixerCommandSolo, 2, false).solo ==
+      std::vector<bool>({true, false, false}), "Solo removal cleared another selection");
+  require(mixer(session.get(), PSTrackMixerCommandSoli, 2, true).solo == additive.solo,
+      "Soli did not restore its selection");
+  require(mixer(session.get(), PSTrackMixerCommandSoli, 2, false).solo ==
+      std::vector<bool>({true, false, false}), "Soli removal changed another selection");
+  require(mixer(session.get(), PSTrackMixerCommandSolo, 0, false).solo ==
+      std::vector<bool>({false, false, false}), "The final Solo selection was not removed");
+  require(mixer(session.get(), PSTrackMixerCommandMute, 0, false).muted ==
+      std::vector<bool>({false, false, false}), "Mute was not removed");
+  require(mixer(session.get(), PSTrackMixerCommandMute, 1, true).muted ==
+      std::vector<bool>({false, true, false}), "Mute affected another track");
+
+  require(playback(session.get(), PSPlaybackCommandPlay).success, "Play failed");
+  advance_native_output(8000);
+  require(mixer(session.get(), PSTrackMixerCommandSolo, 1, true).success, "Live Solo failed");
+  auto state = playback(session.get(), PSPlaybackCommandInspect).state;
+  require(state.status == PSPlaybackStatusPlaying && state.position_seconds == 1,
+      "Mixer adjustment changed playback position or status");
+  require(playback(session.get(), PSPlaybackCommandPause).success &&
+      mixer(session.get(), PSTrackMixerCommandSoli, 2, true).success, "Paused Soli failed");
+  state = playback(session.get(), PSPlaybackCommandInspect).state;
+  require(state.status == PSPlaybackStatusPaused && state.position_seconds == 1,
+      "Paused mixer adjustment changed transport state");
+  const auto settings = inspect(session.get());
+  require(settings.volumes == saved.volumes && settings.master_volume == saved.master_volume &&
+      settings.master_muted && settings.muted == std::vector<bool>({false, true, false}) &&
+      settings.solo == std::vector<bool>({false, true, true}), "Mixer edits changed unrelated settings");
+  require(open(session.get(), {folder.path / "missing.wav"}).status == PSLoadStatusFailed &&
+      inspect(session.get()).solo == settings.solo, "Failed loading discarded mixer edits");
+  const auto replacement = open(session.get(), {folder.path / "Bass.wav"});
+  require(replacement.muted == std::vector<bool>({false}) && replacement.solo == std::vector<bool>({false}),
+      "Replacement inherited previous mixer flags");
+}
+
+void track_mixer_failures() {
+  auto session = backend();
+  for (const auto command : {PSTrackMixerCommandMute, PSTrackMixerCommandSolo, PSTrackMixerCommandSoli}) {
+    const auto empty = mixer(session.get(), command, 0, true);
+    require(!empty.success && !empty.error.empty(), "Mixer request succeeded without a song");
+  }
+  TempFolder folder;
+  write_pcm_wav(folder.path / "Bass.wav", 8000, 1, 16, 8000);
+  const auto saved = open(session.get(), {folder.path});
+  for (const auto command : {PSTrackMixerCommandMute, PSTrackMixerCommandSolo, PSTrackMixerCommandSoli}) {
+    for (const bool enabled : {false, true}) {
+      const auto unknown = mixer(session.get(), command, 1, enabled);
+      require(!unknown.success && !unknown.error.empty() && unknown.muted.empty() && unknown.solo.empty(),
+          "Unknown track did not return a clean failure");
+    }
+  }
+  const auto unchanged = inspect(session.get());
+  require(unchanged.muted == saved.muted && unchanged.solo == saved.solo && unchanged.stopped,
+      "Failed mixer request changed the song");
+  const auto ignore = [](void *, const PSTrackMixerResult *) {};
+  require(!ps_backend_set_track_mixer(nullptr, PSTrackMixerCommandMute, 0, true, ignore, nullptr) &&
+      !ps_backend_set_track_mixer(session.get(), PSTrackMixerCommandSolo, 0, true, nullptr, nullptr) &&
+      !ps_backend_set_track_mixer(session.get(), static_cast<PSTrackMixerCommand>(99), 0, true, ignore, nullptr),
+      "Invalid mixer API arguments were accepted");
+}
+
 void volumes() {
   TempFolder folder;
   write_pcm_wav(folder.path / "Bass.wav", 8000, 1, 16, 80000);
@@ -437,7 +560,11 @@ void admission() {
   const auto ignore_volume = [](void *, const PSVolumeResult *) {};
   const bool track_overlap = ps_backend_set_track_volume(session.get(), 0, 0.5, ignore_volume, nullptr);
   const bool master_overlap = ps_backend_set_master_volume(session.get(), 0.5, ignore_volume, nullptr);
+  const auto ignore_mixer = [](void *, const PSTrackMixerResult *) {};
+  const bool mixer_overlap = ps_backend_set_track_mixer(session.get(), PSTrackMixerCommandMute,
+      0, true, ignore_mixer, nullptr);
   release.set_value();
+  require(!mixer_overlap, "Mixer request overlapped a queued loading request");
   require(!track_overlap && !master_overlap, "Volume overlapped a queued loading request");
   require(!playback_overlap, "Playback overlapped a queued loading request");
   require(accepted && !overlapped, "Overlapping request was not rejected");
@@ -458,6 +585,8 @@ int main(int argc, char **argv) {
     else if (name == "playback") playback_controls();
     else if (name == "volumes") volumes();
     else if (name == "volume_failures") volume_failures();
+    else if (name == "track_mixer") track_mixer();
+    else if (name == "track_mixer_failures") track_mixer_failures();
     else throw std::invalid_argument("Unknown backend test case");
   } catch (const std::exception &error) {
     std::cerr << error.what() << '\n';

@@ -139,6 +139,9 @@ struct Request {
   bool master_volume = false;
   size_t track_id = 0;
   double volume = 1;
+  PSTrackMixerCompletion mixer_completion = nullptr;
+  PSTrackMixerCommand mixer_command = PSTrackMixerCommandMute;
+  bool enabled = false;
   void *context;
 };
 } // namespace
@@ -228,6 +231,42 @@ struct PSBackend {
     request.volume_completion(request.context, &result);
   }
 
+  void set_track_mixer(LoadedSong &song, const Request &request) {
+    PSTrackMixerResult result{};
+    result.error = "Unable to complete the track mixer request.";
+    std::string error;
+    std::vector<PSTrackMixerState> flags;
+    try {
+      if (!song.transport) throw std::runtime_error("Open a song before adjusting track controls.");
+      auto tracks = song.transport->tracks();
+      flags.reserve(tracks.size());
+      switch (request.mixer_command) {
+      case PSTrackMixerCommandMute:
+        song.transport->set_track_muted(request.track_id, request.enabled);
+        tracks.at(request.track_id).muted = request.enabled;
+        break;
+      case PSTrackMixerCommandSolo:
+        song.transport->set_track_solo(request.track_id, request.enabled);
+        if (request.enabled) for (auto &track : tracks) track.solo = false;
+        tracks.at(request.track_id).solo = request.enabled;
+        break;
+      case PSTrackMixerCommandSoli:
+        song.transport->set_tracks_soli(std::span<const TrackId>(&request.track_id, 1), request.enabled);
+        tracks.at(request.track_id).solo = request.enabled;
+        break;
+      }
+      for (const auto &track : tracks) flags.push_back({track.id, track.muted, track.solo});
+      result.success = true;
+      result.tracks = flags.data();
+      result.track_count = flags.size();
+      result.error = nullptr;
+    } catch (const std::exception &failure) {
+      try { error = failure.what(); result.error = error.c_str(); } catch (...) {}
+    } catch (...) {}
+    complete_request();
+    request.mixer_completion(request.context, &result);
+  }
+
   void run() {
     LoadedSong current;
     while (true) {
@@ -237,6 +276,10 @@ struct PSBackend {
         ready.wait(lock, [this] { return closing || pending; });
         if (!pending) return;
         request = std::move(pending);
+      }
+      if (request->mixer_completion) {
+        set_track_mixer(current, *request);
+        continue;
       }
       if (request->volume_completion) {
         set_volume(current, *request);
@@ -355,4 +398,25 @@ bool ps_backend_set_track_volume(PSBackend *backend, size_t track_id, double vol
 bool ps_backend_set_master_volume(PSBackend *backend, double volume,
                                   PSVolumeCompletion completion, void *context) {
   return submit_volume(backend, true, 0, volume, completion, context);
+}
+
+bool ps_backend_set_track_mixer(PSBackend *backend, PSTrackMixerCommand command,
+                                size_t track_id, bool enabled,
+                                PSTrackMixerCompletion completion, void *context) {
+  if (!backend || !completion) return false;
+  switch (command) {
+  case PSTrackMixerCommandMute:
+  case PSTrackMixerCommandSolo:
+  case PSTrackMixerCommandSoli: break;
+  default: return false;
+  }
+  try {
+    auto request = std::make_unique<Request>();
+    request->mixer_command = command;
+    request->track_id = track_id;
+    request->enabled = enabled;
+    request->mixer_completion = completion;
+    request->context = context;
+    return backend->submit(std::move(request));
+  } catch (...) { return false; }
 }
