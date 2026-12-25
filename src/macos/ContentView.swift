@@ -28,7 +28,8 @@ struct ContentView: View {
                 WorkspaceStyle.mixerDivider
                     .frame(height: WorkspaceStyle.dividerHeight)
 
-                MixerSection(isEnabled: workspace.song != nil && !workspace.isLoading)
+                MixerSection(workspace: workspace)
+                    .id(workspace.songGeneration)
                     .frame(maxHeight: .infinity)
                     .background(WorkspaceStyle.mixerBackground)
                     .accessibilityIdentifier("mixer-section")

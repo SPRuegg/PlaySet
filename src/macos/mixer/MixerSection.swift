@@ -2,9 +2,7 @@ import AppKit
 import SwiftUI
 
 struct MixerSection: View {
-    let isEnabled: Bool
-    @State private var trackVolumes = Array(repeating: 1.0, count: 10)
-    @State private var masterVolume = 1.0
+    @Bindable var workspace: SongWorkspace
     @State private var scrollPosition = ScrollPosition(edge: .leading)
     @State private var scrollMetrics = ScrollMetrics()
     @State private var scrollDragOrigin: CGFloat?
@@ -16,6 +14,10 @@ struct MixerSection: View {
     @FocusState private var isMixerFocused: Bool
 
     var body: some View {
+        let tracks = workspace.song?.tracks
+        let trackCount = tracks?.count ?? 10
+        let generation = workspace.songGeneration
+
         GeometryReader { geometry in
             let stripHeight = geometry.size.height
 
@@ -23,8 +25,9 @@ struct MixerSection: View {
                 HStack(alignment: .top, spacing: 0) {
                     ScrollView(.horizontal) {
                         HStack(spacing: 0) {
-                            ForEach(trackVolumes.indices, id: \.self) { index in
-                                Fader(name: "Track \(index + 1)", level: $trackVolumes[index],
+                            ForEach(0..<trackCount, id: \.self) { index in
+                                Fader(name: tracks?[index].name ?? "Track \(index + 1)",
+                                      level: volumeBinding(.track(index), generation: generation),
                                       focus: $focusedFader, focusIndex: index,
                                       onDragStateChange: { isAdjustingFader = $0 },
                                       onHoverStateChange: { setHoveredFader(index, hovered: $0) })
@@ -55,10 +58,10 @@ struct MixerSection: View {
                         .fill(Color(white: 56 / 255))
                         .frame(width: 1)
 
-                    Fader(name: "Master", level: $masterVolume,
-                          focus: $focusedFader, focusIndex: trackVolumes.count,
+                    Fader(name: "Master", level: volumeBinding(.master, generation: generation),
+                          focus: $focusedFader, focusIndex: trackCount,
                           onDragStateChange: { isAdjustingFader = $0 },
-                          onHoverStateChange: { setHoveredFader(trackVolumes.count, hovered: $0) })
+                          onHoverStateChange: { setHoveredFader(trackCount, hovered: $0) })
                         .frame(height: stripHeight)
                         .disabled(!isEnabled)
                 }
@@ -84,7 +87,7 @@ struct MixerSection: View {
                 .defaultFocus($isMixerFocused, true)
                 .onKeyPress(keys: [.tab], phases: .down) { press in
                     guard isEnabled else { return .ignored }
-                    let count = trackVolumes.count + 1
+                    let count = trackCount + 1
                     let step = press.modifiers.contains(.shift) ? -1 : 1
                     let next: Int
                     if let current = focusedFader {
@@ -92,12 +95,19 @@ struct MixerSection: View {
                     } else {
                         next = step > 0 ? 0 : count - 1
                     }
-                    if trackVolumes.indices.contains(next) { scroller.scrollTo(next) }
+                    if (0..<trackCount).contains(next) { scroller.scrollTo(next) }
                     focusedFader = next
                     return .handled
                 }
             }
         }
+    }
+
+    private var isEnabled: Bool { workspace.canAdjustVolumes }
+
+    private func volumeBinding(_ target: VolumeTarget, generation: UUID) -> Binding<Double> {
+        Binding(get: { workspace.volume(for: target) },
+                set: { workspace.setVolume(target, to: $0, for: generation) })
     }
 
     private var isDragging: Bool { isPanning || isAdjustingFader }

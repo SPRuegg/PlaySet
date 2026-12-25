@@ -19,6 +19,14 @@ struct SongOpenAlert: Identifiable {
 final class SongWorkspace {
     private let backend = SongBackend()
     private(set) var song: LoadedSong?
+    private(set) var songGeneration = UUID()
+    private(set) var trackVolumes: [Double] = []
+    private(set) var masterVolume = 1.0
+    @ObservationIgnored private var acceptedTrackVolumes: [Double] = []
+    @ObservationIgnored private var acceptedMasterVolume = 1.0
+    @ObservationIgnored private var pendingLevels: [VolumeTarget: Double] = [:]
+    @ObservationIgnored private var pendingTargets: [VolumeTarget] = []
+    @ObservationIgnored private var volumeWriter: Task<Void, Never>?
     private(set) var isLoading = false
     private var isPicking = false
     private var isControlling = false
@@ -29,6 +37,61 @@ final class SongWorkspace {
 
     var canOpen: Bool {
         !isLoading && !isPicking && !isControlling && selection == nil && alert == nil
+    }
+
+    var canAdjustVolumes: Bool { song != nil && !isLoading }
+
+    func volume(for target: VolumeTarget) -> Double {
+        switch target {
+        case let .track(id): trackVolumes.indices.contains(id) ? trackVolumes[id] : 1
+        case .master: masterVolume
+        }
+    }
+
+    func setVolume(_ target: VolumeTarget, to level: Double, for generation: UUID) {
+        guard generation == songGeneration, canAdjustVolumes, let backend else { return }
+        guard level.isFinite, (0...1).contains(level) else {
+            alert = SongOpenAlert(title: "Couldn’t Change Volume", message: "Volume must be between 0 and 1.")
+            return
+        }
+        if case let .track(id) = target, !trackVolumes.indices.contains(id) {
+            alert = SongOpenAlert(title: "Couldn’t Change Volume", message: "That track is no longer available.")
+            return
+        }
+        guard volume(for: target) != level else { return }
+        displayVolume(target, level: level)
+        if pendingLevels.updateValue(level, forKey: target) == nil { pendingTargets.append(target) }
+        guard volumeWriter == nil else { return }
+        volumeWriter = Task { [weak self] in
+            guard let self else { return }
+            defer { self.volumeWriter = nil }
+            while !self.pendingTargets.isEmpty {
+                let target = self.pendingTargets.removeFirst()
+                guard let requested = self.pendingLevels.removeValue(forKey: target) else { continue }
+                switch await backend.setVolume(target, to: requested) {
+                case let .applied(level):
+                    switch target {
+                    case let .track(id): self.acceptedTrackVolumes[id] = level
+                    case .master: self.acceptedMasterVolume = level
+                    }
+                    if self.pendingLevels[target] == nil { self.displayVolume(target, level: level) }
+                case let .failed(message):
+                    self.pendingTargets.removeAll()
+                    self.pendingLevels.removeAll()
+                    self.trackVolumes = self.acceptedTrackVolumes
+                    self.masterVolume = self.acceptedMasterVolume
+                    self.alert = SongOpenAlert(title: "Couldn’t Change Volume", message: message)
+                    return
+                }
+            }
+        }
+    }
+
+    private func displayVolume(_ target: VolumeTarget, level: Double) {
+        switch target {
+        case let .track(id): trackVolumes[id] = level
+        case .master: masterVolume = level
+        }
     }
 
     private var canControlPlayback: Bool { canOpen && playback.hasSong }
@@ -79,8 +142,10 @@ final class SongWorkspace {
         guard let backend else { return }
         isControlling = true
         let previous = suspendMonitoring()
+        let pendingVolumes = volumeWriter
         Task { [weak self] in
             await previous?.value
+            await pendingVolumes?.value
             let result = await backend.playback(command)
             guard let self else { return }
             self.isControlling = false
@@ -132,14 +197,21 @@ final class SongWorkspace {
         }
         isLoading = true
         let previous = suspendMonitoring()
+        let pendingVolumes = volumeWriter
         Task { [weak self] in
             await previous?.value
+            await pendingVolumes?.value
             let result = await backend.load(sources, selectedSet: selectedSet)
             guard let self else { return }
             self.isLoading = false
             switch result {
             case let .loaded(song, warnings):
                 self.song = song
+                self.trackVolumes = song.tracks.map(\.volume)
+                self.acceptedTrackVolumes = self.trackVolumes
+                self.masterVolume = song.masterVolume
+                self.acceptedMasterVolume = song.masterVolume
+                self.songGeneration = UUID()
                 self.playback = PlaybackState()
                 self.playback.hasSong = true
                 self.playback.duration = song.duration
