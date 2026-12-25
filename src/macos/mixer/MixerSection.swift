@@ -8,6 +8,7 @@ struct MixerSection: View {
     @State private var scrollDragOrigin: CGFloat?
     @State private var hoverLocation: CGPoint?
     @State private var hoveredFader: Int?
+    @State private var isHoveringTrackControls = false
     @State private var isAdjustingFader = false
     @GestureState private var isPanning = false
     @FocusState private var focusedFader: Int?
@@ -26,13 +27,31 @@ struct MixerSection: View {
                     ScrollView(.horizontal) {
                         HStack(spacing: 0) {
                             ForEach(0..<trackCount, id: \.self) { index in
-                                Fader(name: tracks?[index].name ?? "Track \(index + 1)",
-                                      level: volumeBinding(.track(index), generation: generation),
-                                      focus: $focusedFader, focusIndex: index,
-                                      onDragStateChange: { isAdjustingFader = $0 },
-                                      onHoverStateChange: { setHoveredFader(index, hovered: $0) })
-                                    .disabled(!isEnabled)
-                                    .id(index)
+                                let name = tracks?[index].name ?? "Track \(index + 1)"
+                                let id = tracks?[index].id ?? index
+                                VStack(spacing: 0) {
+                                    TrackMixerButtons(name: name,
+                                        state: workspace.trackMixerStates.first { $0.id == id },
+                                        onMute: {
+                                            workspace.toggleTrackMixer(.mute, trackID: id, for: generation)
+                                        },
+                                        onSolo: { additive in
+                                            workspace.toggleTrackMixer(additive ? .soli : .solo,
+                                                                       trackID: id, for: generation)
+                                        },
+                                        onHoverStateChange: { isHoveringTrackControls = $0 })
+                                        .disabled(!workspace.canAdjustTrackMixer)
+                                        .frame(height: 30)
+                                        .offset(y: 9)
+
+                                    Fader(name: name,
+                                          level: volumeBinding(.track(id), generation: generation),
+                                          focus: $focusedFader, focusIndex: index,
+                                          onDragStateChange: { isAdjustingFader = $0 },
+                                          onHoverStateChange: { setHoveredFader(index, hovered: $0) })
+                                        .disabled(!isEnabled)
+                                }
+                                .id(index)
                             }
                         }
                         .frame(height: stripHeight)
@@ -58,12 +77,15 @@ struct MixerSection: View {
                         .fill(Color(white: 56 / 255))
                         .frame(width: 1)
 
-                    Fader(name: "Master", level: volumeBinding(.master, generation: generation),
-                          focus: $focusedFader, focusIndex: trackCount,
-                          onDragStateChange: { isAdjustingFader = $0 },
-                          onHoverStateChange: { setHoveredFader(trackCount, hovered: $0) })
+                    VStack(spacing: 0) {
+                        Color.clear.frame(width: 112, height: 30).accessibilityHidden(true)
+                        Fader(name: "Master", level: volumeBinding(.master, generation: generation),
+                              focus: $focusedFader, focusIndex: trackCount,
+                              onDragStateChange: { isAdjustingFader = $0 },
+                              onHoverStateChange: { setHoveredFader(trackCount, hovered: $0) })
+                            .disabled(!isEnabled)
+                    }
                         .frame(height: stripHeight)
-                        .disabled(!isEnabled)
                 }
                 .onContinuousHover { phase in
                     switch phase {
@@ -77,6 +99,7 @@ struct MixerSection: View {
                 .onChange(of: isDragging) { _, _ in updateCursor() }
                 .onChange(of: isEnabled) { _, _ in updateCursor() }
                 .onChange(of: hoveredFader) { _, _ in updateCursor() }
+                .onChange(of: isHoveringTrackControls) { _, _ in updateCursor() }
                 .onChange(of: scrollMetrics) { _, _ in updateCursor() }
                 .onDisappear {
                     if hoverLocation != nil || isDragging { NSCursor.arrow.set() }
@@ -125,6 +148,8 @@ struct MixerSection: View {
     private func updateCursor() {
         if isDragging {
             NSCursor.closedHand.set()
+        } else if isHoveringTrackControls {
+            NSCursor.arrow.set()
         } else if let location = hoverLocation,
                   (isEnabled && hoveredFader != nil) || (canScroll && location.x < scrollMetrics.viewportWidth) {
             NSCursor.openHand.set()

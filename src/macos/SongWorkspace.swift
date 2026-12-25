@@ -22,6 +22,9 @@ final class SongWorkspace {
     private(set) var songGeneration = UUID()
     private(set) var trackVolumes: [Double] = []
     private(set) var masterVolume = 1.0
+    private(set) var trackMixerStates: [TrackMixerState] = []
+    private(set) var isChangingTrackMixer = false
+    @ObservationIgnored private var mixerWriter: Task<Void, Never>?
     @ObservationIgnored private var acceptedTrackVolumes: [Double] = []
     @ObservationIgnored private var acceptedMasterVolume = 1.0
     @ObservationIgnored private var pendingLevels: [VolumeTarget: Double] = [:]
@@ -40,6 +43,36 @@ final class SongWorkspace {
     }
 
     var canAdjustVolumes: Bool { song != nil && !isLoading }
+    var canAdjustTrackMixer: Bool { song != nil && !isLoading && !isChangingTrackMixer }
+
+    func toggleTrackMixer(_ command: TrackMixerCommand, trackID: Int, for generation: UUID) {
+        guard generation == songGeneration, canAdjustTrackMixer, let backend else { return }
+        guard let state = trackMixerStates.first(where: { $0.id == trackID }) else {
+            alert = SongOpenAlert(title: "Couldn’t Change Track Controls",
+                                  message: "That track is no longer available.")
+            return
+        }
+        let enabled: Bool
+        switch command {
+        case .mute: enabled = !state.muted
+        case .solo, .soli: enabled = !state.solo
+        }
+        isChangingTrackMixer = true
+        mixerWriter = Task { [weak self] in
+            guard let self else { return }
+            defer {
+                self.isChangingTrackMixer = false
+                self.mixerWriter = nil
+            }
+            let result = await backend.setTrackMixer(command, trackID: trackID, enabled: enabled)
+            guard generation == self.songGeneration else { return }
+            switch result {
+            case let .applied(tracks): self.trackMixerStates = tracks
+            case let .failed(message):
+                self.alert = SongOpenAlert(title: "Couldn’t Change Track Controls", message: message)
+            }
+        }
+    }
 
     func volume(for target: VolumeTarget) -> Double {
         switch target {
@@ -143,9 +176,11 @@ final class SongWorkspace {
         isControlling = true
         let previous = suspendMonitoring()
         let pendingVolumes = volumeWriter
+        let pendingMixer = mixerWriter
         Task { [weak self] in
             await previous?.value
             await pendingVolumes?.value
+            await pendingMixer?.value
             let result = await backend.playback(command)
             guard let self else { return }
             self.isControlling = false
@@ -198,15 +233,20 @@ final class SongWorkspace {
         isLoading = true
         let previous = suspendMonitoring()
         let pendingVolumes = volumeWriter
+        let pendingMixer = mixerWriter
         Task { [weak self] in
             await previous?.value
             await pendingVolumes?.value
+            await pendingMixer?.value
             let result = await backend.load(sources, selectedSet: selectedSet)
             guard let self else { return }
             self.isLoading = false
             switch result {
             case let .loaded(song, warnings):
                 self.song = song
+                self.trackMixerStates = song.tracks.map {
+                    TrackMixerState(id: $0.id, muted: $0.muted, solo: $0.solo)
+                }
                 self.trackVolumes = song.tracks.map(\.volume)
                 self.acceptedTrackVolumes = self.trackVolumes
                 self.masterVolume = song.masterVolume
