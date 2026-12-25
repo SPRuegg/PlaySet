@@ -19,6 +19,9 @@ struct SongBackendChecks {
         guard case .failed = await backend.setVolume(.master, to: 0.5) else {
             throw CheckFailure(message: "Volume succeeded without a loaded song.")
         }
+        guard case .failed = await backend.setTrackMixer(.mute, trackID: 0, enabled: true) else {
+            throw CheckFailure(message: "Mute succeeded without a loaded song.")
+        }
         guard case let .loaded(song, _) = await backend.load([source]) else {
             throw CheckFailure(message: "The Swift adapter did not load the fixture.")
         }
@@ -33,19 +36,36 @@ struct SongBackendChecks {
             }
         }
 
+        guard case let .applied(muted) = await backend.setTrackMixer(.mute, trackID: 0, enabled: true),
+              case let .applied(soloed) = await backend.setTrackMixer(.solo, trackID: 0, enabled: true),
+              case let .applied(cleared) = await backend.setTrackMixer(.soli, trackID: 0, enabled: false) else {
+            throw CheckFailure(message: "A valid mixer request failed.")
+        }
+        try require(muted == [TrackMixerState(id: 0, muted: true, solo: false)] &&
+                    soloed == [TrackMixerState(id: 0, muted: true, solo: true)] && cleared == muted,
+                    "Mixer flags were not copied correctly or solo removed mute.")
+
         try await withThrowingTaskGroup(of: Void.self) { group in
             for index in 0..<120 {
                 group.addTask {
-                    switch index % 4 {
+                    switch index % 5 {
                     case 0:
                         guard case .loaded = await backend.load([source]) else {
                             throw CheckFailure(message: "Concurrent loading was rejected.")
                         }
                     case 1:
                         let commands: [PlaybackCommand] = [.play, .pause, .stop, .inspect]
-                        let command = commands[(index / 4) % commands.count]
+                        let command = commands[(index / 5) % commands.count]
                         guard case .updated = await backend.playback(command) else {
                             throw CheckFailure(message: "Concurrent transport control was rejected.")
+                        }
+                    case 2:
+                        let commands: [TrackMixerCommand] = [.mute, .solo, .soli]
+                        let command = commands[(index / 5) % commands.count]
+                        guard case let .applied(tracks) = await backend.setTrackMixer(
+                            command, trackID: 0, enabled: index.isMultiple(of: 2)),
+                              tracks.count == 1 && tracks[0].id == 0 else {
+                            throw CheckFailure(message: "Concurrent mixer adjustment was rejected or lost its track.")
                         }
                     default:
                         let target: VolumeTarget = index % 2 == 0 ? .track(0) : .master
@@ -63,6 +83,11 @@ struct SongBackendChecks {
         for (target, level) in [(VolumeTarget.track(-1), 0.5), (.track(1), 0.5), (.master, Double.nan)] {
             guard case .failed = await backend.setVolume(target, to: level) else {
                 throw CheckFailure(message: "An invalid volume request succeeded.")
+            }
+        }
+        for id in [-1, 1] {
+            guard case .failed = await backend.setTrackMixer(.solo, trackID: id, enabled: true) else {
+                throw CheckFailure(message: "An invalid mixer request succeeded.")
             }
         }
         let inspection = Task { await backend.playback(.inspect) }

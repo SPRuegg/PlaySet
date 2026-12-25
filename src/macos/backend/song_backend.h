@@ -86,6 +86,25 @@ typedef struct PSVolumeResult {
   const char *error;
 } PSVolumeResult;
 
+typedef enum PSTrackMixerCommand {
+  PSTrackMixerCommandMute,
+  PSTrackMixerCommandSolo,
+  PSTrackMixerCommandSoli
+} PSTrackMixerCommand;
+
+typedef struct PSTrackMixerState {
+  size_t id;
+  bool muted;
+  bool solo;
+} PSTrackMixerState;
+
+typedef struct PSTrackMixerResult {
+  bool success;
+  const PSTrackMixerState *tracks;
+  size_t track_count;
+  const char *error;
+} PSTrackMixerResult;
+
 // Results and their pointers are read-only and valid only during the callback.
 // Callbacks run on the backend worker. Copy what you need before returning;
 // dispatch UI work to the main thread and never destroy the backend here.
@@ -93,6 +112,7 @@ typedef struct PSVolumeResult {
 typedef void (*PSLoadCompletion)(void *context, const PSLoadResult *result);
 typedef void (*PSPlaybackCompletion)(void *context, const PSPlaybackResult *result);
 typedef void (*PSVolumeCompletion)(void *context, const PSVolumeResult *result);
+typedef void (*PSTrackMixerCompletion)(void *context, const PSTrackMixerResult *result);
 
 PSBackend *ps_backend_create(void);
 // Waits for accepted work and releases playback on its owning worker thread.
@@ -117,6 +137,13 @@ bool ps_backend_set_track_volume(PSBackend *backend, size_t track_id, double vol
                                  PSVolumeCompletion completion, void *context);
 bool ps_backend_set_master_volume(PSBackend *backend, double volume,
                                   PSVolumeCompletion completion, void *context);
+
+// Solo is exclusive; Soli adds or removes a track from the current selection.
+// Success returns all track flags, since exclusive Solo can change other tracks.
+// Uses the same worker, admission, and callback lifetime rules as volume requests.
+bool ps_backend_set_track_mixer(PSBackend *backend, PSTrackMixerCommand command,
+                                size_t track_id, bool enabled,
+                                PSTrackMixerCompletion completion, void *context);
 
 #ifdef __cplusplus
 }

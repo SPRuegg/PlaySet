@@ -169,6 +169,54 @@ private nonisolated func finishVolumeRequest(
     }
 }
 
+enum TrackMixerCommand: Sendable {
+    case mute, solo, soli
+
+    var native: PSTrackMixerCommand {
+        switch self {
+        case .mute: PSTrackMixerCommandMute
+        case .solo: PSTrackMixerCommandSolo
+        case .soli: PSTrackMixerCommandSoli
+        }
+    }
+}
+
+struct TrackMixerState: Sendable, Equatable {
+    let id: Int
+    let muted: Bool
+    let solo: Bool
+}
+
+enum TrackMixerResult: Sendable {
+    case applied([TrackMixerState])
+    case failed(String)
+}
+
+private final class TrackMixerCompletion: Sendable {
+    let continuation: CheckedContinuation<TrackMixerResult, Never>
+
+    init(_ continuation: CheckedContinuation<TrackMixerResult, Never>) {
+        self.continuation = continuation
+    }
+}
+
+private nonisolated func finishTrackMixerRequest(
+    _ context: UnsafeMutableRawPointer?, _ result: UnsafePointer<PSTrackMixerResult>?
+) {
+    guard let context, let result else { return }
+    let completion = Unmanaged<TrackMixerCompletion>.fromOpaque(context).takeRetainedValue()
+    let value = result.pointee
+    if value.success {
+        let tracks = UnsafeBufferPointer(start: value.tracks, count: value.track_count).map {
+            TrackMixerState(id: $0.id, muted: $0.muted, solo: $0.solo)
+        }
+        completion.continuation.resume(returning: .applied(tracks))
+    } else {
+        completion.continuation.resume(returning: .failed(
+            value.error.map { String(cString: $0) } ?? "The track mixer request failed."))
+    }
+}
+
 // Actor methods can interleave at await points; hold admission until the native callback finishes.
 private actor BackendRequestGate {
     private var busy = false
@@ -269,6 +317,21 @@ final class SongBackend: Sendable {
             if !accepted {
                 context.release()
                 continuation.resume(returning: .failed("The volume request could not be started. Please try again."))
+            }
+        }
+        await requests.release()
+        return result
+    }
+
+    func setTrackMixer(_ command: TrackMixerCommand, trackID: Int, enabled: Bool) async -> TrackMixerResult {
+        guard trackID >= 0 else { return .failed("Unknown track ID.") }
+        await requests.acquire()
+        let result: TrackMixerResult = await withCheckedContinuation { continuation in
+            let context = Unmanaged.passRetained(TrackMixerCompletion(continuation))
+            if !ps_backend_set_track_mixer(native.value, command.native, trackID, enabled,
+                                           finishTrackMixerRequest, context.toOpaque()) {
+                context.release()
+                continuation.resume(returning: .failed("The track mixer request could not be started. Please try again."))
             }
         }
         await requests.release()

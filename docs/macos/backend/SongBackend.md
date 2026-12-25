@@ -68,6 +68,24 @@ An accepted request returns a `PSVolumeResult` through your callback. A successf
 
 Volume requests share the same single-request admission rule as loading and playback. Wait for a request to complete before submitting the next one. Before replacing a song, finish any volume requests intended for it so those changes cannot reach the replacement instead. You can use `ps_backend_inspect()` to read the current track and master settings afterward.
 
+## Muting and soloing tracks
+
+Use `ps_backend_set_track_mixer()` with a track ID, a command, and the state you want to apply:
+
+- `PSTrackMixerCommandMute` silences the track when enabled, without changing its volume.
+- `PSTrackMixerCommandSolo` makes the track the only solo selection when enabled.
+- `PSTrackMixerCommandSoli` adds the track to your solo selection when enabled, keeping the other selections.
+
+Set `enabled` to `false` to remove a mute or solo selection. Removing one solo selection leaves the others in place. When you remove the last selection, the other unmuted tracks can be heard again. A track you explicitly mute stays silent even when you solo it.
+
+A successful callback gives you a `PSTrackMixerResult` containing every track's ID, mute state, and solo state. Use the whole list to refresh your displayed flags, because exclusive Solo can clear another track's selection. Copy the list and any error text before returning from the callback.
+
+You can make these changes while playing, paused, or stopped. They use the existing playback smoothing without changing track volumes, master settings, or your playback position. Opening a saved song restores its mute and solo selections in the song summary.
+
+These requests share the same worker and admission rules as loading, volume, and transport commands. Without a loaded song or with an unknown track ID, an accepted request reports a failure and leaves the settings unchanged. An invalid command, missing callback, or unavailable backend rejects the request without calling back.
+
+In Swift, `SongBackend.setTrackMixer()` accepts `.mute`, `.solo`, or `.soli` and returns copied track flags or a failure message. It waits its turn alongside the other backend requests, so callers do not need to manage native request admission themselves. Finish any pending changes before replacing a song, so an earlier track ID cannot affect the replacement.
+
 ## Preserving the current song
 
 A replacement is fully prepared, including its result summary, before the backend exchanges it for the current song. Missing files, invalid collections, fingerprint mismatches, selection requests, or failed preparation leave the previous song owned by the backend.

@@ -16,7 +16,7 @@ struct Fader: View {
     var body: some View {
         VStack(spacing: 8) {
             stage
-                .frame(minHeight: 130)
+                .frame(minHeight: 120)
             Text(name)
                 .font(.system(size: 12))
                 .foregroundStyle(isEnabled ? FaderStyle.label : FaderStyle.markLabel)
@@ -27,7 +27,7 @@ struct Fader: View {
                 .help(name)
         }
         .padding(.horizontal, 12)
-        .padding(.top, 30)
+        .padding(.top, 14)
         .padding(.bottom, 10)
         .frame(width: 112)
         .accessibilityElement(children: .contain)

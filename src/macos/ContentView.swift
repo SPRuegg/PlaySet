@@ -8,7 +8,8 @@ struct ContentView: View {
             let remainingHeight = geometry.size.height - WorkspaceStyle.setHeight
                 - WorkspaceStyle.dividerHeight * 2
             let trackHeight = min(
-                max(remainingHeight * WorkspaceStyle.trackShare, WorkspaceStyle.trackMinimumHeight),
+                max(remainingHeight * WorkspaceStyle.trackShare + WorkspaceStyle.trackExtraHeight,
+                    WorkspaceStyle.trackMinimumHeight),
                 remainingHeight - WorkspaceStyle.mixerMinimumHeight
             )
 
@@ -49,8 +50,9 @@ struct ContentView: View {
 private enum WorkspaceStyle {
     static let setHeight: CGFloat = 264
     static let trackMinimumHeight: CGFloat = 160
-    static let mixerMinimumHeight: CGFloat = 220
+    static let mixerMinimumHeight: CGFloat = 204
     static let trackShare: CGFloat = 0.4
+    static let trackExtraHeight: CGFloat = 16
     static let dividerHeight: CGFloat = 1
 
     static let setBackground = Color(red: 32 / 255, green: 32 / 255, blue: 32 / 255)
