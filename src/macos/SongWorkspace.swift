@@ -22,6 +22,9 @@ final class SongWorkspace {
     private(set) var songGeneration = UUID()
     private(set) var trackVolumes: [Double] = []
     private(set) var masterVolume = 1.0
+    private(set) var masterMuted = false
+    private(set) var isChangingMasterMute = false
+    @ObservationIgnored private var masterMuteWriter: Task<Void, Never>?
     private(set) var trackMixerStates: [TrackMixerState] = []
     private(set) var isChangingTrackMixer = false
     @ObservationIgnored private var mixerWriter: Task<Void, Never>?
@@ -44,6 +47,27 @@ final class SongWorkspace {
 
     var canAdjustVolumes: Bool { song != nil && !isLoading }
     var canAdjustTrackMixer: Bool { song != nil && !isLoading && !isChangingTrackMixer }
+    var canAdjustMasterMute: Bool { song != nil && !isLoading && !isChangingMasterMute }
+
+    func toggleMasterMute(for generation: UUID) {
+        guard generation == songGeneration, canAdjustMasterMute, let backend else { return }
+        let muted = !masterMuted
+        isChangingMasterMute = true
+        masterMuteWriter = Task { [weak self] in
+            guard let self else { return }
+            defer {
+                self.isChangingMasterMute = false
+                self.masterMuteWriter = nil
+            }
+            let result = await backend.setMasterMuted(muted)
+            guard generation == self.songGeneration else { return }
+            switch result {
+            case let .applied(muted): self.masterMuted = muted
+            case let .failed(message):
+                self.alert = SongOpenAlert(title: "Couldn’t Change Master Mute", message: message)
+            }
+        }
+    }
 
     func toggleTrackMixer(_ command: TrackMixerCommand, trackID: Int, for generation: UUID) {
         guard generation == songGeneration, canAdjustTrackMixer, let backend else { return }
@@ -177,10 +201,12 @@ final class SongWorkspace {
         let previous = suspendMonitoring()
         let pendingVolumes = volumeWriter
         let pendingMixer = mixerWriter
+        let pendingMasterMute = masterMuteWriter
         Task { [weak self] in
             await previous?.value
             await pendingVolumes?.value
             await pendingMixer?.value
+            await pendingMasterMute?.value
             let result = await backend.playback(command)
             guard let self else { return }
             self.isControlling = false
@@ -234,10 +260,12 @@ final class SongWorkspace {
         let previous = suspendMonitoring()
         let pendingVolumes = volumeWriter
         let pendingMixer = mixerWriter
+        let pendingMasterMute = masterMuteWriter
         Task { [weak self] in
             await previous?.value
             await pendingVolumes?.value
             await pendingMixer?.value
+            await pendingMasterMute?.value
             let result = await backend.load(sources, selectedSet: selectedSet)
             guard let self else { return }
             self.isLoading = false
@@ -250,6 +278,7 @@ final class SongWorkspace {
                 self.trackVolumes = song.tracks.map(\.volume)
                 self.acceptedTrackVolumes = self.trackVolumes
                 self.masterVolume = song.masterVolume
+                self.masterMuted = song.masterMuted
                 self.acceptedMasterVolume = song.masterVolume
                 self.songGeneration = UUID()
                 self.playback = PlaybackState()

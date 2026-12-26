@@ -142,6 +142,7 @@ struct Request {
   PSTrackMixerCompletion mixer_completion = nullptr;
   PSTrackMixerCommand mixer_command = PSTrackMixerCommandMute;
   bool enabled = false;
+  PSMasterMuteCompletion master_mute_completion = nullptr;
   void *context;
 };
 } // namespace
@@ -267,6 +268,23 @@ struct PSBackend {
     request.mixer_completion(request.context, &result);
   }
 
+  void set_master_muted(LoadedSong &song, const Request &request) {
+    PSMasterMuteResult result{};
+    result.error = "Unable to complete the master mute request.";
+    std::string error;
+    try {
+      if (!song.transport) throw std::runtime_error("Open a song before adjusting master mute.");
+      song.transport->set_master_muted(request.enabled);
+      result.success = true;
+      result.muted = request.enabled;
+      result.error = nullptr;
+    } catch (const std::exception &failure) {
+      try { error = failure.what(); result.error = error.c_str(); } catch (...) {}
+    } catch (...) {}
+    complete_request();
+    request.master_mute_completion(request.context, &result);
+  }
+
   void run() {
     LoadedSong current;
     while (true) {
@@ -276,6 +294,10 @@ struct PSBackend {
         ready.wait(lock, [this] { return closing || pending; });
         if (!pending) return;
         request = std::move(pending);
+      }
+      if (request->master_mute_completion) {
+        set_master_muted(current, *request);
+        continue;
       }
       if (request->mixer_completion) {
         set_track_mixer(current, *request);
@@ -416,6 +438,18 @@ bool ps_backend_set_track_mixer(PSBackend *backend, PSTrackMixerCommand command,
     request->track_id = track_id;
     request->enabled = enabled;
     request->mixer_completion = completion;
+    request->context = context;
+    return backend->submit(std::move(request));
+  } catch (...) { return false; }
+}
+
+bool ps_backend_set_master_muted(PSBackend *backend, bool muted,
+                                 PSMasterMuteCompletion completion, void *context) {
+  if (!backend || !completion) return false;
+  try {
+    auto request = std::make_unique<Request>();
+    request->enabled = muted;
+    request->master_mute_completion = completion;
     request->context = context;
     return backend->submit(std::move(request));
   } catch (...) { return false; }
