@@ -217,6 +217,33 @@ private nonisolated func finishTrackMixerRequest(
     }
 }
 
+enum MasterMuteResult: Sendable {
+    case applied(Bool)
+    case failed(String)
+}
+
+private final class MasterMuteCompletion: Sendable {
+    let continuation: CheckedContinuation<MasterMuteResult, Never>
+
+    init(_ continuation: CheckedContinuation<MasterMuteResult, Never>) {
+        self.continuation = continuation
+    }
+}
+
+private nonisolated func finishMasterMuteRequest(
+    _ context: UnsafeMutableRawPointer?, _ result: UnsafePointer<PSMasterMuteResult>?
+) {
+    guard let context, let result else { return }
+    let completion = Unmanaged<MasterMuteCompletion>.fromOpaque(context).takeRetainedValue()
+    let value = result.pointee
+    if value.success {
+        completion.continuation.resume(returning: .applied(value.muted))
+    } else {
+        completion.continuation.resume(returning: .failed(
+            value.error.map { String(cString: $0) } ?? "The master mute request failed."))
+    }
+}
+
 // Actor methods can interleave at await points; hold admission until the native callback finishes.
 private actor BackendRequestGate {
     private var busy = false
@@ -332,6 +359,19 @@ final class SongBackend: Sendable {
                                            finishTrackMixerRequest, context.toOpaque()) {
                 context.release()
                 continuation.resume(returning: .failed("The track mixer request could not be started. Please try again."))
+            }
+        }
+        await requests.release()
+        return result
+    }
+
+    func setMasterMuted(_ muted: Bool) async -> MasterMuteResult {
+        await requests.acquire()
+        let result: MasterMuteResult = await withCheckedContinuation { continuation in
+            let context = Unmanaged.passRetained(MasterMuteCompletion(continuation))
+            if !ps_backend_set_master_muted(native.value, muted, finishMasterMuteRequest, context.toOpaque()) {
+                context.release()
+                continuation.resume(returning: .failed("The master mute request could not be started. Please try again."))
             }
         }
         await requests.release()

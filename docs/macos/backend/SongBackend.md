@@ -86,6 +86,18 @@ These requests share the same worker and admission rules as loading, volume, and
 
 In Swift, `SongBackend.setTrackMixer()` accepts `.mute`, `.solo`, or `.soli` and returns copied track flags or a failure message. It waits its turn alongside the other backend requests, so callers do not need to manage native request admission themselves. Finish any pending changes before replacing a song, so an earlier track ID cannot affect the replacement.
 
+## Muting the master output
+
+Use `ps_backend_set_master_muted()` to mute or unmute the combined output. Pass `true` to silence it, or `false` to hear the current mix again. Master mute leaves your master volume, track volumes, and track mute and solo selections unchanged.
+
+You can still adjust those settings while the master is muted. Unmuting uses the settings you have now, including any changes you made while muted. You can mute and unmute while playing, paused, or stopped, using the existing smoothing and resume behavior without moving the playback position.
+
+An accepted request calls you back with a `PSMasterMuteResult`. On success, `muted` gives you the applied state. Without a loaded song, you receive a failure message. Copy any error text before returning from the callback.
+
+Master mute uses the same worker, callback lifetime, and single-request admission rules as the other controls. Finish pending changes before replacing the song. The song summary includes `master_muted`, including the state restored when you open a saved song.
+
+In Swift, call `SongBackend.setMasterMuted()`. It waits alongside the other requests and returns the applied state or a failure message, so you can update your displayed state after the backend applies the change.
+
 ## Preserving the current song
 
 A replacement is fully prepared, including its result summary, before the backend exchanges it for the current song. Missing files, invalid collections, fingerprint mismatches, selection requests, or failed preparation leave the previous song owned by the backend.

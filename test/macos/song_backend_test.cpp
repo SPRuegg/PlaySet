@@ -289,6 +289,96 @@ void track_mixer_failures() {
       "Invalid mixer API arguments were accepted");
 }
 
+struct MasterMuteReply {
+  bool success, muted;
+  std::string error;
+  std::thread::id thread;
+};
+
+struct MasterMuteCompletion {
+  std::promise<MasterMuteReply> promise;
+  static void receive(void *context, const PSMasterMuteResult *result) {
+    std::unique_ptr<MasterMuteCompletion> completion(static_cast<MasterMuteCompletion *>(context));
+    try {
+      completion->promise.set_value({result->success, result->muted,
+          result->error ? result->error : "", std::this_thread::get_id()});
+    } catch (...) { completion->promise.set_exception(std::current_exception()); }
+  }
+};
+
+MasterMuteReply master_mute(PSBackend *backend, bool muted) {
+  auto completion = std::make_unique<MasterMuteCompletion>();
+  auto future = completion->promise.get_future();
+  require(ps_backend_set_master_muted(backend, muted, MasterMuteCompletion::receive, completion.get()),
+      "Master mute request was not accepted");
+  completion.release();
+  require(future.wait_for(10s) == std::future_status::ready, "Master mute request did not complete");
+  return future.get();
+}
+
+void master_mute_controls() {
+  auto session = backend();
+  for (const bool muted : {true, false}) {
+    const auto empty = master_mute(session.get(), muted);
+    require(!empty.success && !empty.error.empty(), "Master mute succeeded without a song");
+  }
+  const auto ignore = [](void *, const PSMasterMuteResult *) {};
+  require(!ps_backend_set_master_muted(nullptr, true, ignore, nullptr) &&
+      !ps_backend_set_master_muted(session.get(), true, nullptr, nullptr),
+      "Invalid master mute API arguments were accepted");
+
+  TempFolder folder;
+  write_pcm_wav(folder.path / "Bass.wav", 8000, 1, 16, 80000);
+  write_pcm_wav(folder.path / "Piano.wav", 8000, 1, 16, 80000);
+  Transport original(prepare_stems(folder.path));
+  original.set_track_volume(0, 0.25);
+  original.set_track_volume(1, 0.75);
+  original.set_track_muted(0, true);
+  original.set_track_solo(1, true);
+  original.set_master_volume(0.375);
+  original.set_master_muted(true);
+  SongConfigurationCapture capture(original, folder.path);
+  const auto file = folder.path / "Saved.plsong";
+  save_song_configuration(file, capture.capture());
+  const auto saved = open(session.get(), {file});
+  require(saved.master_muted, "Saved master mute was not restored");
+
+  for (const auto command : {PSPlaybackCommandStop, PSPlaybackCommandPlay, PSPlaybackCommandPause}) {
+    require(playback(session.get(), command).success, "Transport command failed");
+    if (command == PSPlaybackCommandPlay) advance_native_output(8000);
+    const auto before = playback(session.get(), PSPlaybackCommandInspect).state;
+    for (const bool muted : {false, true}) {
+      const auto reply = master_mute(session.get(), muted);
+      require(reply.success && reply.muted == muted && reply.error.empty() && reply.thread == saved.thread &&
+          reply.thread != std::this_thread::get_id(), "Master mute did not use the owning worker or return its state");
+      const auto settings = inspect(session.get());
+      const auto after = playback(session.get(), PSPlaybackCommandInspect).state;
+      require(settings.master_muted == muted && settings.master_volume == saved.master_volume &&
+          settings.volumes == saved.volumes && settings.muted == saved.muted && settings.solo == saved.solo,
+          "Master mute changed other mixer settings");
+      require(after.status == before.status && after.position_seconds == before.position_seconds,
+          "Master mute changed transport status or position");
+    }
+  }
+  require(volume(session.get(), 0.2).success && volume(session.get(), 0.6, 0).success &&
+      mixer(session.get(), PSTrackMixerCommandMute, 0, false).success &&
+      mixer(session.get(), PSTrackMixerCommandSoli, 0, true).success, "Editing the muted mix failed");
+  const auto edited = inspect(session.get());
+  require(edited.master_muted && edited.master_volume == 0.2 && edited.volumes[0] == 0.6,
+      "Editing volume cleared master mute");
+  require(master_mute(session.get(), false).success, "Unmuting the edited mix failed");
+  const auto unmuted = inspect(session.get());
+  require(!unmuted.master_muted && unmuted.master_volume == edited.master_volume &&
+      unmuted.volumes == edited.volumes && unmuted.muted == edited.muted && unmuted.solo == edited.solo,
+      "Unmute restored stale mixer settings");
+  require(master_mute(session.get(), true).success &&
+      open(session.get(), {folder.path / "missing.wav"}).status == PSLoadStatusFailed &&
+      inspect(session.get()).master_muted, "Failed loading discarded master mute");
+  const auto replacement = open(session.get(), {folder.path / "Bass.wav"});
+  require(!replacement.master_muted && replacement.master_volume == 1,
+      "A replacement inherited master settings");
+}
+
 void volumes() {
   TempFolder folder;
   write_pcm_wav(folder.path / "Bass.wav", 8000, 1, 16, 80000);
@@ -563,7 +653,10 @@ void admission() {
   const auto ignore_mixer = [](void *, const PSTrackMixerResult *) {};
   const bool mixer_overlap = ps_backend_set_track_mixer(session.get(), PSTrackMixerCommandMute,
       0, true, ignore_mixer, nullptr);
+  const auto ignore_master_mute = [](void *, const PSMasterMuteResult *) {};
+  const bool master_mute_overlap = ps_backend_set_master_muted(session.get(), true, ignore_master_mute, nullptr);
   release.set_value();
+  require(!master_mute_overlap, "Master mute overlapped a queued loading request");
   require(!mixer_overlap, "Mixer request overlapped a queued loading request");
   require(!track_overlap && !master_overlap, "Volume overlapped a queued loading request");
   require(!playback_overlap, "Playback overlapped a queued loading request");
@@ -587,6 +680,7 @@ int main(int argc, char **argv) {
     else if (name == "volume_failures") volume_failures();
     else if (name == "track_mixer") track_mixer();
     else if (name == "track_mixer_failures") track_mixer_failures();
+    else if (name == "master_mute") master_mute_controls();
     else throw std::invalid_argument("Unknown backend test case");
   } catch (const std::exception &error) {
     std::cerr << error.what() << '\n';

@@ -105,6 +105,12 @@ typedef struct PSTrackMixerResult {
   const char *error;
 } PSTrackMixerResult;
 
+typedef struct PSMasterMuteResult {
+  bool success;
+  bool muted;
+  const char *error;
+} PSMasterMuteResult;
+
 // Results and their pointers are read-only and valid only during the callback.
 // Callbacks run on the backend worker. Copy what you need before returning;
 // dispatch UI work to the main thread and never destroy the backend here.
@@ -113,6 +119,7 @@ typedef void (*PSLoadCompletion)(void *context, const PSLoadResult *result);
 typedef void (*PSPlaybackCompletion)(void *context, const PSPlaybackResult *result);
 typedef void (*PSVolumeCompletion)(void *context, const PSVolumeResult *result);
 typedef void (*PSTrackMixerCompletion)(void *context, const PSTrackMixerResult *result);
+typedef void (*PSMasterMuteCompletion)(void *context, const PSMasterMuteResult *result);
 
 PSBackend *ps_backend_create(void);
 // Waits for accepted work and releases playback on its owning worker thread.
@@ -144,6 +151,11 @@ bool ps_backend_set_master_volume(PSBackend *backend, double volume,
 bool ps_backend_set_track_mixer(PSBackend *backend, PSTrackMixerCommand command,
                                 size_t track_id, bool enabled,
                                 PSTrackMixerCompletion completion, void *context);
+
+// Silences the combined output without changing master volume or track settings.
+// Uses the same worker, admission, and callback lifetime rules as volume requests.
+bool ps_backend_set_master_muted(PSBackend *backend, bool muted,
+                                 PSMasterMuteCompletion completion, void *context);
 
 #ifdef __cplusplus
 }
