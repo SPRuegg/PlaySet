@@ -78,7 +78,12 @@ struct MixerSection: View {
                         .frame(width: 1)
 
                     VStack(spacing: 0) {
-                        Color.clear.frame(width: 112, height: 30).accessibilityHidden(true)
+                        MasterMuteButton(muted: workspace.masterMuted) {
+                            workspace.toggleMasterMute(for: generation)
+                        }
+                        .disabled(!workspace.canAdjustMasterMute)
+                        .frame(width: 112, height: 30)
+                        .offset(y: 9)
                         Fader(name: "Master", level: volumeBinding(.master, generation: generation),
                               focus: $focusedFader, focusIndex: trackCount,
                               onDragStateChange: { isAdjustingFader = $0 },
