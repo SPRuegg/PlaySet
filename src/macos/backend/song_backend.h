@@ -1,0 +1,194 @@
+#pragma once
+
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+typedef struct PSBackend PSBackend;
+
+typedef enum PSLoadStatus {
+  PSLoadStatusLoaded,
+  PSLoadStatusSelectionRequired,
+  PSLoadStatusFailed,
+  PSLoadStatusEmpty
+} PSLoadStatus;
+
+typedef struct PSTrackInfo {
+  size_t id;
+  const char *name;
+  double volume;
+  bool muted;
+  bool solo;
+} PSTrackInfo;
+
+typedef struct PSSongInfo {
+  const char *source;
+  const PSTrackInfo *tracks;
+  size_t track_count;
+  double sample_rate;
+  double duration_seconds;
+  double master_volume;
+  bool master_muted;
+  bool stopped;
+  const uint8_t *artwork_png;
+  size_t artwork_size;
+  uint32_t artwork_width;
+  uint32_t artwork_height;
+  size_t tempo_point_count;
+  size_t time_signature_count;
+  size_t section_count;
+} PSSongInfo;
+
+typedef struct PSLoadResult {
+  PSLoadStatus status;
+  const PSSongInfo *song;
+  const char *error;
+  const char *const *candidates;
+  size_t candidate_count;
+  const char *const *warnings;
+  size_t warning_count;
+} PSLoadResult;
+
+typedef enum PSPlaybackStatus {
+  PSPlaybackStatusStopped,
+  PSPlaybackStatusPlaying,
+  PSPlaybackStatusPaused,
+  PSPlaybackStatusEnded
+} PSPlaybackStatus;
+
+typedef enum PSPlaybackCommand {
+  PSPlaybackCommandInspect,
+  PSPlaybackCommandPlay,
+  PSPlaybackCommandPause,
+  PSPlaybackCommandStop
+} PSPlaybackCommand;
+
+typedef struct PSPlaybackState {
+  bool has_song;
+  PSPlaybackStatus status;
+  double position_seconds;
+  double duration_seconds;
+} PSPlaybackState;
+
+typedef struct PSPlaybackResult {
+  bool success;
+  PSPlaybackState state;
+  const char *error;
+} PSPlaybackResult;
+
+typedef struct PSVolumeResult {
+  bool success;
+  double volume;
+  const char *error;
+} PSVolumeResult;
+
+typedef enum PSTrackMixerCommand {
+  PSTrackMixerCommandMute,
+  PSTrackMixerCommandSolo,
+  PSTrackMixerCommandSoli
+} PSTrackMixerCommand;
+
+typedef struct PSTrackMixerState {
+  size_t id;
+  bool muted;
+  bool solo;
+} PSTrackMixerState;
+
+typedef struct PSTrackMixerResult {
+  bool success;
+  const PSTrackMixerState *tracks;
+  size_t track_count;
+  const char *error;
+} PSTrackMixerResult;
+
+typedef struct PSMasterMuteResult {
+  bool success;
+  bool muted;
+  const char *error;
+} PSMasterMuteResult;
+
+typedef struct PSSignalLevel {
+  double peak;
+  double rms;
+} PSSignalLevel;
+
+typedef struct PSTrackSignalLevels {
+  size_t id;
+  PSSignalLevel pre_fader[2];
+  PSSignalLevel post_fader[2];
+} PSTrackSignalLevels;
+
+typedef struct PSSignalResult {
+  bool success;
+  PSPlaybackState state;
+  const PSTrackSignalLevels *tracks;
+  size_t track_count;
+  PSSignalLevel output[2];
+  uint64_t frames;
+  uint64_t generation;
+  int64_t first_frame;
+  int64_t end_frame;
+  uint64_t clipped_samples;
+  uint64_t total_clipped_samples;
+  const char *error;
+} PSSignalResult;
+
+// Results and their pointers are read-only and valid only during the callback.
+// Callbacks run on the backend worker. Copy what you need before returning;
+// dispatch UI work to the main thread and never destroy the backend here.
+// Callbacks must not throw. Keep context alive until the callback returns.
+typedef void (*PSLoadCompletion)(void *context, const PSLoadResult *result);
+typedef void (*PSPlaybackCompletion)(void *context, const PSPlaybackResult *result);
+typedef void (*PSVolumeCompletion)(void *context, const PSVolumeResult *result);
+typedef void (*PSTrackMixerCompletion)(void *context, const PSTrackMixerResult *result);
+typedef void (*PSMasterMuteCompletion)(void *context, const PSMasterMuteResult *result);
+typedef void (*PSSignalCompletion)(void *context, const PSSignalResult *result);
+
+PSBackend *ps_backend_create(void);
+// Waits for accepted work and releases playback on its owning worker thread.
+void ps_backend_destroy(PSBackend *backend);
+
+// Copies paths before returning. Accepts one source or a collection of audio
+// files. selected_set applies only to a project folder and may be NULL.
+// Returns false for invalid API arguments, shutdown, or an overlapping request.
+bool ps_backend_open(PSBackend *backend, const char *const *paths, size_t count,
+                     const char *selected_set, PSLoadCompletion completion, void *context);
+bool ps_backend_inspect(PSBackend *backend, PSLoadCompletion completion, void *context);
+
+// Uses the same worker and callback lifetime rules as loading. Inspect returns
+// only playback state, without copying tracks or artwork. Commands require a song.
+bool ps_backend_playback(PSBackend *backend, PSPlaybackCommand command,
+                         PSPlaybackCompletion completion, void *context);
+
+// Volume requests use the same worker and admission rules as playback requests.
+// Accepted requests report invalid track IDs or levels through the callback.
+// Levels range from 0 (silence) through 1 (original volume).
+bool ps_backend_set_track_volume(PSBackend *backend, size_t track_id, double volume,
+                                 PSVolumeCompletion completion, void *context);
+bool ps_backend_set_master_volume(PSBackend *backend, double volume,
+                                  PSVolumeCompletion completion, void *context);
+
+// Solo is exclusive; Soli adds or removes a track from the current selection.
+// Success returns all track flags, since exclusive Solo can change other tracks.
+// Uses the same worker, admission, and callback lifetime rules as volume requests.
+bool ps_backend_set_track_mixer(PSBackend *backend, PSTrackMixerCommand command,
+                                size_t track_id, bool enabled,
+                                PSTrackMixerCompletion completion, void *context);
+
+// Silences the combined output without changing master volume or track settings.
+// Uses the same worker, admission, and callback lifetime rules as volume requests.
+bool ps_backend_set_master_muted(PSBackend *backend, bool muted,
+                                 PSMasterMuteCompletion completion, void *context);
+
+// Copies existing measurements on the owning worker; does not render or wait for audio.
+// Stereo arrays use left, right order and linear amplitudes. Inactive playback is silent.
+// Uses the same admission and callback lifetime rules as the other requests.
+bool ps_backend_signal_levels(PSBackend *backend, PSSignalCompletion completion, void *context);
+
+#ifdef __cplusplus
+}
+#endif

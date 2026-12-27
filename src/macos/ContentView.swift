@@ -1,12 +1,15 @@
 import SwiftUI
 
 struct ContentView: View {
+    @Bindable var workspace: SongWorkspace
+
     var body: some View {
         GeometryReader { geometry in
             let remainingHeight = geometry.size.height - WorkspaceStyle.setHeight
                 - WorkspaceStyle.dividerHeight * 2
             let trackHeight = min(
-                max(remainingHeight * WorkspaceStyle.trackShare, WorkspaceStyle.trackMinimumHeight),
+                max(remainingHeight * WorkspaceStyle.trackShare + WorkspaceStyle.trackExtraHeight,
+                    WorkspaceStyle.trackMinimumHeight),
                 remainingHeight - WorkspaceStyle.mixerMinimumHeight
             )
 
@@ -20,15 +23,26 @@ struct ContentView: View {
 
                 WorkspaceStyle.trackBackground
                     .frame(height: trackHeight)
+                    .overlay { SongOpeningView(workspace: workspace) }
                     .accessibilityIdentifier("track-section")
 
                 WorkspaceStyle.mixerDivider
                     .frame(height: WorkspaceStyle.dividerHeight)
 
-                WorkspaceStyle.mixerBackground
+                MixerSection(workspace: workspace)
+                    .id(workspace.songGeneration)
                     .frame(maxHeight: .infinity)
+                    .background(WorkspaceStyle.mixerBackground)
                     .accessibilityIdentifier("mixer-section")
             }
+        }
+        .sheet(item: $workspace.selection) { choice in
+            LiveSetSelectionView(choice: choice, open: workspace.chooseSet) {
+                workspace.selection = nil
+            }
+        }
+        .alert(item: $workspace.alert) { alert in
+            Alert(title: Text(alert.title), message: Text(alert.message), dismissButton: .default(Text("OK")))
         }
     }
 }
@@ -36,8 +50,9 @@ struct ContentView: View {
 private enum WorkspaceStyle {
     static let setHeight: CGFloat = 264
     static let trackMinimumHeight: CGFloat = 160
-    static let mixerMinimumHeight: CGFloat = 220
+    static let mixerMinimumHeight: CGFloat = 204
     static let trackShare: CGFloat = 0.4
+    static let trackExtraHeight: CGFloat = 16
     static let dividerHeight: CGFloat = 1
 
     static let setBackground = Color(red: 32 / 255, green: 32 / 255, blue: 32 / 255)

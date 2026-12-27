@@ -1,0 +1,867 @@
+#include "song_backend.h"
+#include "playback_output.hpp"
+#include "fixture_support.hpp"
+#include "importing/artwork_fixture.hpp"
+#include "songs/song_configuration_capture.hpp"
+#include "songs/song_file.hpp"
+#include "playback/transport/transport.hpp"
+
+#include <chrono>
+#include <cmath>
+#include <fstream>
+#include <future>
+#include <iostream>
+#include <limits>
+#include <memory>
+#include <optional>
+#include <string>
+#include <thread>
+#include <vector>
+
+namespace {
+namespace fs = std::filesystem;
+using namespace playset;
+using namespace playset::test;
+using namespace std::chrono_literals;
+
+void require(bool condition, const char *message) {
+  if (!condition) throw std::runtime_error(message);
+}
+
+struct Snapshot {
+  PSLoadStatus status;
+  std::string source, error;
+  std::vector<std::string> names, candidates, warnings;
+  std::vector<double> volumes;
+  std::vector<bool> muted, solo;
+  double sample_rate = 0, duration = 0, master_volume = 0;
+  bool master_muted = false, stopped = false;
+  std::vector<uint8_t> artwork;
+  uint32_t width = 0, height = 0;
+  size_t tempos = 0, meters = 0;
+  std::thread::id thread;
+
+  explicit Snapshot(const PSLoadResult &result) : status(result.status), thread(std::this_thread::get_id()) {
+    if (result.error) error = result.error;
+    for (size_t i = 0; i < result.candidate_count; ++i) candidates.emplace_back(result.candidates[i]);
+    for (size_t i = 0; i < result.warning_count; ++i) warnings.emplace_back(result.warnings[i]);
+    if (!result.song) return;
+    const auto &song = *result.song;
+    source = song.source;
+    sample_rate = song.sample_rate;
+    duration = song.duration_seconds;
+    master_volume = song.master_volume;
+    master_muted = song.master_muted;
+    stopped = song.stopped;
+    for (size_t i = 0; i < song.track_count; ++i) {
+      require(song.tracks[i].id == i, "Track IDs changed order");
+      names.emplace_back(song.tracks[i].name);
+      volumes.push_back(song.tracks[i].volume);
+      muted.push_back(song.tracks[i].muted);
+      solo.push_back(song.tracks[i].solo);
+    }
+    if (song.artwork_size) artwork.assign(song.artwork_png, song.artwork_png + song.artwork_size);
+    width = song.artwork_width;
+    height = song.artwork_height;
+    tempos = song.tempo_point_count;
+    meters = song.time_signature_count;
+  }
+};
+
+struct Completion {
+  std::promise<Snapshot> promise;
+  static void receive(void *context, const PSLoadResult *result) {
+    std::unique_ptr<Completion> completion(static_cast<Completion *>(context));
+    auto &promise = completion->promise;
+    try { promise.set_value(Snapshot(*result)); }
+    catch (...) { promise.set_exception(std::current_exception()); }
+  }
+  static Snapshot wait(std::future<Snapshot> future) {
+    require(future.wait_for(10s) == std::future_status::ready, "Backend did not complete the request");
+    return future.get();
+  }
+};
+
+using Backend = std::unique_ptr<PSBackend, decltype(&ps_backend_destroy)>;
+Backend backend() {
+  Backend value(ps_backend_create(), ps_backend_destroy);
+  require(bool(value), "Backend could not be created");
+  return value;
+}
+Snapshot open(PSBackend *backend, const std::vector<fs::path> &paths, const fs::path *selection = nullptr) {
+  std::vector<std::string> strings;
+  std::vector<const char *> pointers;
+  for (const auto &path : paths) strings.push_back(path.string());
+  for (const auto &path : strings) pointers.push_back(path.c_str());
+  const auto selected = selection ? selection->string() : std::string{};
+  auto completion = std::make_unique<Completion>();
+  auto future = completion->promise.get_future();
+  require(ps_backend_open(backend, pointers.data(), pointers.size(), selection ? selected.c_str() : nullptr,
+      Completion::receive, completion.get()), "Valid request was not accepted");
+  completion.release();
+  return Completion::wait(std::move(future));
+}
+Snapshot inspect(PSBackend *backend) {
+  auto completion = std::make_unique<Completion>();
+  auto future = completion->promise.get_future();
+  require(ps_backend_inspect(backend, Completion::receive, completion.get()), "Inspection was not accepted");
+  completion.release();
+  return Completion::wait(std::move(future));
+}
+
+struct PlaybackReply {
+  bool success;
+  PSPlaybackState state;
+  std::string error;
+  std::thread::id thread;
+};
+
+struct PlaybackCompletion {
+  std::promise<PlaybackReply> promise;
+  static void receive(void *context, const PSPlaybackResult *result) {
+    std::unique_ptr<PlaybackCompletion> completion(static_cast<PlaybackCompletion *>(context));
+    try {
+      completion->promise.set_value({result->success, result->state,
+          result->error ? result->error : "", std::this_thread::get_id()});
+    } catch (...) { completion->promise.set_exception(std::current_exception()); }
+  }
+};
+
+PlaybackReply playback(PSBackend *backend, PSPlaybackCommand command) {
+  auto completion = std::make_unique<PlaybackCompletion>();
+  auto future = completion->promise.get_future();
+  require(ps_backend_playback(backend, command, PlaybackCompletion::receive, completion.get()),
+      "Playback request was not accepted");
+  completion.release();
+  require(future.wait_for(10s) == std::future_status::ready, "Playback request did not complete");
+  return future.get();
+}
+
+struct VolumeReply {
+  bool success;
+  double volume;
+  std::string error;
+  std::thread::id thread;
+};
+
+struct VolumeCompletion {
+  std::promise<VolumeReply> promise;
+  static void receive(void *context, const PSVolumeResult *result) {
+    std::unique_ptr<VolumeCompletion> completion(static_cast<VolumeCompletion *>(context));
+    try {
+      completion->promise.set_value({result->success, result->volume,
+          result->error ? result->error : "", std::this_thread::get_id()});
+    } catch (...) { completion->promise.set_exception(std::current_exception()); }
+  }
+};
+
+VolumeReply volume(PSBackend *backend, double level, std::optional<size_t> track = std::nullopt) {
+  auto completion = std::make_unique<VolumeCompletion>();
+  auto future = completion->promise.get_future();
+  const bool accepted = track
+      ? ps_backend_set_track_volume(backend, *track, level, VolumeCompletion::receive, completion.get())
+      : ps_backend_set_master_volume(backend, level, VolumeCompletion::receive, completion.get());
+  require(accepted, "Volume request was not accepted");
+  completion.release();
+  require(future.wait_for(10s) == std::future_status::ready, "Volume request did not complete");
+  return future.get();
+}
+
+struct MixerReply {
+  bool success;
+  std::vector<bool> muted, solo;
+  std::string error;
+  std::thread::id thread;
+};
+
+struct MixerCompletion {
+  std::promise<MixerReply> promise;
+  static void receive(void *context, const PSTrackMixerResult *result) {
+    std::unique_ptr<MixerCompletion> completion(static_cast<MixerCompletion *>(context));
+    try {
+      MixerReply reply{result->success, {}, {}, result->error ? result->error : "",
+          std::this_thread::get_id()};
+      for (size_t i = 0; i < result->track_count; ++i) {
+        require(result->tracks[i].id == i, "Mixer result lost track order");
+        reply.muted.push_back(result->tracks[i].muted);
+        reply.solo.push_back(result->tracks[i].solo);
+      }
+      completion->promise.set_value(std::move(reply));
+    } catch (...) { completion->promise.set_exception(std::current_exception()); }
+  }
+};
+
+MixerReply mixer(PSBackend *backend, PSTrackMixerCommand command, size_t id, bool enabled) {
+  auto completion = std::make_unique<MixerCompletion>();
+  auto future = completion->promise.get_future();
+  require(ps_backend_set_track_mixer(backend, command, id, enabled, MixerCompletion::receive, completion.get()),
+      "Mixer request was not accepted");
+  completion.release();
+  require(future.wait_for(10s) == std::future_status::ready, "Mixer request did not complete");
+  return future.get();
+}
+
+void track_mixer() {
+  TempFolder folder;
+  for (const auto *name : {"Bass.wav", "Keys.wav", "Piano.wav"})
+    write_pcm_wav(folder.path / name, 8000, 1, 16, 80000);
+  Transport original(prepare_stems(folder.path));
+  original.set_track_volume(0, 0.25);
+  original.set_track_muted(0, true);
+  const TrackId selected[] = {0, 1};
+  original.set_tracks_soli(selected, true);
+  original.set_master_volume(0.375);
+  original.set_master_muted(true);
+  SongConfigurationCapture capture(original, folder.path);
+  const auto file = folder.path / "Saved.plsong";
+  save_song_configuration(file, capture.capture());
+  auto session = backend();
+  const auto saved = open(session.get(), {file});
+  require(saved.muted == std::vector<bool>({true, false, false}) &&
+      saved.solo == std::vector<bool>({true, true, false}), "Saved mixer flags were not restored");
+
+  const auto exclusive = mixer(session.get(), PSTrackMixerCommandSolo, 2, true);
+  require(exclusive.success && exclusive.thread == saved.thread &&
+      exclusive.thread != std::this_thread::get_id() && exclusive.muted == saved.muted &&
+      exclusive.solo == std::vector<bool>({false, false, true}), "Exclusive Solo or worker ownership failed");
+  require(inspect(session.get()).solo == exclusive.solo, "Solo result disagreed with playback settings");
+  const auto additive = mixer(session.get(), PSTrackMixerCommandSoli, 0, true);
+  require(additive.success && additive.muted == saved.muted &&
+      additive.solo == std::vector<bool>({true, false, true}), "Soli replaced existing selections or unmuted a track");
+  require(inspect(session.get()).solo == additive.solo, "Soli result disagreed with playback settings");
+  require(mixer(session.get(), PSTrackMixerCommandSolo, 2, false).solo ==
+      std::vector<bool>({true, false, false}), "Solo removal cleared another selection");
+  require(mixer(session.get(), PSTrackMixerCommandSoli, 2, true).solo == additive.solo,
+      "Soli did not restore its selection");
+  require(mixer(session.get(), PSTrackMixerCommandSoli, 2, false).solo ==
+      std::vector<bool>({true, false, false}), "Soli removal changed another selection");
+  require(mixer(session.get(), PSTrackMixerCommandSolo, 0, false).solo ==
+      std::vector<bool>({false, false, false}), "The final Solo selection was not removed");
+  require(mixer(session.get(), PSTrackMixerCommandMute, 0, false).muted ==
+      std::vector<bool>({false, false, false}), "Mute was not removed");
+  require(mixer(session.get(), PSTrackMixerCommandMute, 1, true).muted ==
+      std::vector<bool>({false, true, false}), "Mute affected another track");
+
+  require(playback(session.get(), PSPlaybackCommandPlay).success, "Play failed");
+  advance_native_output(8000);
+  require(mixer(session.get(), PSTrackMixerCommandSolo, 1, true).success, "Live Solo failed");
+  auto state = playback(session.get(), PSPlaybackCommandInspect).state;
+  require(state.status == PSPlaybackStatusPlaying && state.position_seconds == 1,
+      "Mixer adjustment changed playback position or status");
+  require(playback(session.get(), PSPlaybackCommandPause).success &&
+      mixer(session.get(), PSTrackMixerCommandSoli, 2, true).success, "Paused Soli failed");
+  state = playback(session.get(), PSPlaybackCommandInspect).state;
+  require(state.status == PSPlaybackStatusPaused && state.position_seconds == 1,
+      "Paused mixer adjustment changed transport state");
+  const auto settings = inspect(session.get());
+  require(settings.volumes == saved.volumes && settings.master_volume == saved.master_volume &&
+      settings.master_muted && settings.muted == std::vector<bool>({false, true, false}) &&
+      settings.solo == std::vector<bool>({false, true, true}), "Mixer edits changed unrelated settings");
+  require(open(session.get(), {folder.path / "missing.wav"}).status == PSLoadStatusFailed &&
+      inspect(session.get()).solo == settings.solo, "Failed loading discarded mixer edits");
+  const auto replacement = open(session.get(), {folder.path / "Bass.wav"});
+  require(replacement.muted == std::vector<bool>({false}) && replacement.solo == std::vector<bool>({false}),
+      "Replacement inherited previous mixer flags");
+}
+
+void track_mixer_failures() {
+  auto session = backend();
+  for (const auto command : {PSTrackMixerCommandMute, PSTrackMixerCommandSolo, PSTrackMixerCommandSoli}) {
+    const auto empty = mixer(session.get(), command, 0, true);
+    require(!empty.success && !empty.error.empty(), "Mixer request succeeded without a song");
+  }
+  TempFolder folder;
+  write_pcm_wav(folder.path / "Bass.wav", 8000, 1, 16, 8000);
+  const auto saved = open(session.get(), {folder.path});
+  for (const auto command : {PSTrackMixerCommandMute, PSTrackMixerCommandSolo, PSTrackMixerCommandSoli}) {
+    for (const bool enabled : {false, true}) {
+      const auto unknown = mixer(session.get(), command, 1, enabled);
+      require(!unknown.success && !unknown.error.empty() && unknown.muted.empty() && unknown.solo.empty(),
+          "Unknown track did not return a clean failure");
+    }
+  }
+  const auto unchanged = inspect(session.get());
+  require(unchanged.muted == saved.muted && unchanged.solo == saved.solo && unchanged.stopped,
+      "Failed mixer request changed the song");
+  const auto ignore = [](void *, const PSTrackMixerResult *) {};
+  require(!ps_backend_set_track_mixer(nullptr, PSTrackMixerCommandMute, 0, true, ignore, nullptr) &&
+      !ps_backend_set_track_mixer(session.get(), PSTrackMixerCommandSolo, 0, true, nullptr, nullptr) &&
+      !ps_backend_set_track_mixer(session.get(), static_cast<PSTrackMixerCommand>(99), 0, true, ignore, nullptr),
+      "Invalid mixer API arguments were accepted");
+}
+
+struct MasterMuteReply {
+  bool success, muted;
+  std::string error;
+  std::thread::id thread;
+};
+
+struct MasterMuteCompletion {
+  std::promise<MasterMuteReply> promise;
+  static void receive(void *context, const PSMasterMuteResult *result) {
+    std::unique_ptr<MasterMuteCompletion> completion(static_cast<MasterMuteCompletion *>(context));
+    try {
+      completion->promise.set_value({result->success, result->muted,
+          result->error ? result->error : "", std::this_thread::get_id()});
+    } catch (...) { completion->promise.set_exception(std::current_exception()); }
+  }
+};
+
+MasterMuteReply master_mute(PSBackend *backend, bool muted) {
+  auto completion = std::make_unique<MasterMuteCompletion>();
+  auto future = completion->promise.get_future();
+  require(ps_backend_set_master_muted(backend, muted, MasterMuteCompletion::receive, completion.get()),
+      "Master mute request was not accepted");
+  completion.release();
+  require(future.wait_for(10s) == std::future_status::ready, "Master mute request did not complete");
+  return future.get();
+}
+
+void master_mute_controls() {
+  auto session = backend();
+  for (const bool muted : {true, false}) {
+    const auto empty = master_mute(session.get(), muted);
+    require(!empty.success && !empty.error.empty(), "Master mute succeeded without a song");
+  }
+  const auto ignore = [](void *, const PSMasterMuteResult *) {};
+  require(!ps_backend_set_master_muted(nullptr, true, ignore, nullptr) &&
+      !ps_backend_set_master_muted(session.get(), true, nullptr, nullptr),
+      "Invalid master mute API arguments were accepted");
+
+  TempFolder folder;
+  write_pcm_wav(folder.path / "Bass.wav", 8000, 1, 16, 80000);
+  write_pcm_wav(folder.path / "Piano.wav", 8000, 1, 16, 80000);
+  Transport original(prepare_stems(folder.path));
+  original.set_track_volume(0, 0.25);
+  original.set_track_volume(1, 0.75);
+  original.set_track_muted(0, true);
+  original.set_track_solo(1, true);
+  original.set_master_volume(0.375);
+  original.set_master_muted(true);
+  SongConfigurationCapture capture(original, folder.path);
+  const auto file = folder.path / "Saved.plsong";
+  save_song_configuration(file, capture.capture());
+  const auto saved = open(session.get(), {file});
+  require(saved.master_muted, "Saved master mute was not restored");
+
+  for (const auto command : {PSPlaybackCommandStop, PSPlaybackCommandPlay, PSPlaybackCommandPause}) {
+    require(playback(session.get(), command).success, "Transport command failed");
+    if (command == PSPlaybackCommandPlay) advance_native_output(8000);
+    const auto before = playback(session.get(), PSPlaybackCommandInspect).state;
+    for (const bool muted : {false, true}) {
+      const auto reply = master_mute(session.get(), muted);
+      require(reply.success && reply.muted == muted && reply.error.empty() && reply.thread == saved.thread &&
+          reply.thread != std::this_thread::get_id(), "Master mute did not use the owning worker or return its state");
+      const auto settings = inspect(session.get());
+      const auto after = playback(session.get(), PSPlaybackCommandInspect).state;
+      require(settings.master_muted == muted && settings.master_volume == saved.master_volume &&
+          settings.volumes == saved.volumes && settings.muted == saved.muted && settings.solo == saved.solo,
+          "Master mute changed other mixer settings");
+      require(after.status == before.status && after.position_seconds == before.position_seconds,
+          "Master mute changed transport status or position");
+    }
+  }
+  require(volume(session.get(), 0.2).success && volume(session.get(), 0.6, 0).success &&
+      mixer(session.get(), PSTrackMixerCommandMute, 0, false).success &&
+      mixer(session.get(), PSTrackMixerCommandSoli, 0, true).success, "Editing the muted mix failed");
+  const auto edited = inspect(session.get());
+  require(edited.master_muted && edited.master_volume == 0.2 && edited.volumes[0] == 0.6,
+      "Editing volume cleared master mute");
+  require(master_mute(session.get(), false).success, "Unmuting the edited mix failed");
+  const auto unmuted = inspect(session.get());
+  require(!unmuted.master_muted && unmuted.master_volume == edited.master_volume &&
+      unmuted.volumes == edited.volumes && unmuted.muted == edited.muted && unmuted.solo == edited.solo,
+      "Unmute restored stale mixer settings");
+  require(master_mute(session.get(), true).success &&
+      open(session.get(), {folder.path / "missing.wav"}).status == PSLoadStatusFailed &&
+      inspect(session.get()).master_muted, "Failed loading discarded master mute");
+  const auto replacement = open(session.get(), {folder.path / "Bass.wav"});
+  require(!replacement.master_muted && replacement.master_volume == 1,
+      "A replacement inherited master settings");
+}
+
+struct SignalReply {
+  PSSignalResult value;
+  std::vector<PSTrackSignalLevels> tracks;
+  std::string error;
+  std::thread::id thread;
+
+  explicit SignalReply(const PSSignalResult &result)
+      : value(result), error(result.error ? result.error : ""), thread(std::this_thread::get_id()) {
+    if (result.track_count) tracks.assign(result.tracks, result.tracks + result.track_count);
+    value.tracks = nullptr;
+    value.error = nullptr;
+  }
+};
+
+struct SignalCompletion {
+  std::promise<SignalReply> promise;
+  static void receive(void *context, const PSSignalResult *result) {
+    std::unique_ptr<SignalCompletion> completion(static_cast<SignalCompletion *>(context));
+    try { completion->promise.set_value(SignalReply(*result)); }
+    catch (...) { completion->promise.set_exception(std::current_exception()); }
+  }
+};
+
+SignalReply signals(PSBackend *backend, std::size_t frames = 0) {
+  if (frames) render_native_output(frames);
+  auto completion = std::make_unique<SignalCompletion>();
+  auto future = completion->promise.get_future();
+  require(ps_backend_signal_levels(backend, SignalCompletion::receive, completion.get()),
+      "Signal request was not accepted");
+  completion.release();
+  require(future.wait_for(10s) == std::future_status::ready, "Signal request did not complete");
+  auto reply = future.get();
+  require(reply.value.success && reply.error.empty(), "Signal request failed");
+  return reply;
+}
+
+void near(double actual, double expected) {
+  require(std::abs(actual - expected) < 1e-6, "Unexpected signal amplitude");
+}
+
+void silent(const SignalReply &reply, std::size_t count) {
+  require(reply.tracks.size() == count && reply.value.frames == 0 && reply.value.clipped_samples == 0 &&
+      reply.value.first_frame == reply.value.end_frame, "Inactive readings retained previous measurements");
+  for (size_t channel = 0; channel < 2; ++channel) {
+    near(reply.value.output[channel].peak, 0);
+    near(reply.value.output[channel].rms, 0);
+    for (const auto &track : reply.tracks) {
+      near(track.pre_fader[channel].peak, 0);
+      near(track.pre_fader[channel].rms, 0);
+      near(track.post_fader[channel].peak, 0);
+      near(track.post_fader[channel].rms, 0);
+    }
+  }
+}
+
+void signal_readings() {
+  auto session = backend();
+  const auto empty = signals(session.get());
+  require(!empty.value.state.has_song && empty.value.total_clipped_samples == 0, "Empty signals had a song");
+  silent(empty, 0);
+  const auto ignore = [](void *, const PSSignalResult *) {};
+  require(!ps_backend_signal_levels(nullptr, ignore, nullptr) &&
+      !ps_backend_signal_levels(session.get(), nullptr, nullptr), "Invalid signal arguments were accepted");
+
+  TempFolder folder;
+  for (const auto *name : {"Bass.wav", "Keys.wav", "Piano.wav"})
+    write_pcm_wav(folder.path / name, 8000, 2, 16, 80000);
+  const auto loaded = open(session.get(), {folder.path});
+  silent(signals(session.get()), 3);
+  require(playback(session.get(), PSPlaybackCommandPlay).success, "Play failed");
+  silent(signals(session.get()), 3);
+  const auto active = signals(session.get(), 400);
+  require(active.thread == loaded.thread && active.thread != std::this_thread::get_id() &&
+      active.value.state.status == PSPlaybackStatusPlaying && active.value.frames == 400 &&
+      active.value.first_frame == 0 && active.value.end_frame == 400,
+      "Signals lost worker ownership, playback state, or frame range");
+  near(active.value.state.position_seconds, 0.05);
+  for (size_t id = 0; id < 3; ++id) {
+    require(active.tracks[id].id == id, "Signal track IDs lost order");
+    near(active.tracks[id].pre_fader[0].peak, 0.25);
+    near(active.tracks[id].pre_fader[1].rms, 0.5);
+    near(active.tracks[id].post_fader[1].peak, 0.5);
+  }
+  near(active.value.output[0].peak, 0.75);
+  near(active.value.output[1].rms, 1.5);
+  require(active.value.clipped_samples == 400 && active.value.total_clipped_samples == 400,
+      "Output clipping or levels were limited before reporting");
+  const auto repeated = signals(session.get());
+  require(repeated.value.first_frame == active.value.first_frame &&
+      repeated.value.end_frame == active.value.end_frame && repeated.value.total_clipped_samples == 400,
+      "Reading signals rendered audio or counted clipping twice");
+
+  require(mixer(session.get(), PSTrackMixerCommandSolo, 2, true).success, "Solo setup failed");
+  const auto soloed = signals(session.get(), 1600);
+  near(soloed.tracks[0].pre_fader[1].peak, 0.5);
+  near(soloed.tracks[0].post_fader[1].peak, 0);
+  near(soloed.tracks[1].pre_fader[0].peak, 0.25);
+  near(soloed.tracks[1].post_fader[0].peak, 0);
+  require(volume(session.get(), 0, 0).success && mixer(session.get(), PSTrackMixerCommandMute, 1, true).success,
+      "Mixer setup failed");
+  const auto controlled = signals(session.get(), 1600);
+  for (const auto &track : controlled.tracks) {
+    near(track.pre_fader[0].rms, 0.25);
+    near(track.pre_fader[1].peak, 0.5);
+  }
+  near(controlled.tracks[0].post_fader[0].peak, 0);
+  near(controlled.tracks[1].post_fader[1].rms, 0);
+  near(controlled.value.output[0].peak, 0.25);
+  near(controlled.value.output[1].rms, 0.5);
+  require(controlled.value.clipped_samples == 0 && controlled.value.total_clipped_samples >= 400,
+      "A later unclipped window discarded the cumulative clipping count");
+  require(mixer(session.get(), PSTrackMixerCommandSolo, 1, true).success, "Muted Solo setup failed");
+  const auto muted_solo = signals(session.get(), 1600);
+  near(muted_solo.tracks[1].pre_fader[1].peak, 0.5);
+  near(muted_solo.value.output[1].peak, 0);
+  require(mixer(session.get(), PSTrackMixerCommandSolo, 2, true).success, "Solo restoration failed");
+  require(volume(session.get(), 0.5).success, "Master volume failed");
+  near(signals(session.get(), 1600).value.output[1].peak, 0.25);
+  require(master_mute(session.get(), true).success, "Master mute failed");
+  const auto muted = signals(session.get(), 1600);
+  near(muted.value.output[1].peak, 0);
+  near(muted.tracks[2].pre_fader[1].peak, 0.5);
+  near(muted.tracks[2].post_fader[1].peak, 0.5);
+  require(volume(session.get(), 0.75).success && master_mute(session.get(), false).success, "Master unmute failed");
+  near(signals(session.get(), 1600).value.output[1].rms, 0.375);
+
+  require(playback(session.get(), PSPlaybackCommandPause).success, "Pause failed");
+  const auto paused = signals(session.get());
+  silent(paused, 3);
+  require(paused.value.total_clipped_samples >= 400, "Pause reset cumulative clipping");
+  require(playback(session.get(), PSPlaybackCommandPlay).success, "Resume failed");
+  const auto resumed = signals(session.get());
+  silent(resumed, 3);
+  require(resumed.value.generation > paused.value.generation, "Resume reused previous readings");
+  require(playback(session.get(), PSPlaybackCommandStop).success, "Stop failed");
+  silent(signals(session.get()), 3);
+  require(playback(session.get(), PSPlaybackCommandPlay).success, "Replay failed");
+  (void)signals(session.get(), 400);
+  finish_native_output();
+  const auto ended = signals(session.get());
+  silent(ended, 3);
+  require(ended.value.state.status == PSPlaybackStatusEnded, "Signal inspection missed playback ending");
+  require(open(session.get(), {folder.path / "Bass.wav"}).status == PSLoadStatusLoaded, "Replacement failed");
+  const auto replacement = signals(session.get());
+  silent(replacement, 1);
+  require(replacement.value.total_clipped_samples == 0, "Replacement inherited clipping history");
+  near(active.tracks[0].pre_fader[0].peak, 0.25);
+  require(playback(session.get(), PSPlaybackCommandPlay).success, "Replacement play failed");
+  const auto retained = signals(session.get(), 400);
+  require(open(session.get(), {folder.path / "missing.wav"}).status == PSLoadStatusFailed,
+      "Missing source was accepted");
+  const auto after_failure = signals(session.get());
+  require(after_failure.value.generation == retained.value.generation &&
+      after_failure.value.end_frame == retained.value.end_frame, "Failed loading discarded current readings");
+  near(after_failure.tracks[0].pre_fader[0].peak, 0.25);
+
+  const auto silence_file = folder.path / "Silence.wav";
+  write_pcm_wav(silence_file, 8000, 1, 16, 8000);
+  {
+    std::fstream source(silence_file, std::ios::in | std::ios::out | std::ios::binary);
+    source.seekp(44);
+    const std::string zeros(16000, '\0');
+    source.write(zeros.data(), static_cast<std::streamsize>(zeros.size()));
+    require(source.good(), "Could not write silence fixture");
+  }
+  require(open(session.get(), {silence_file}).status == PSLoadStatusLoaded &&
+      playback(session.get(), PSPlaybackCommandPlay).success, "Silent source failed");
+  const auto silence = signals(session.get(), 400);
+  require(silence.value.frames == 400 && silence.value.clipped_samples == 0, "Silent audio lost its measurement window");
+  near(silence.tracks[0].pre_fader[0].peak, 0);
+  near(silence.value.output[1].rms, 0);
+}
+
+void volumes() {
+  TempFolder folder;
+  write_pcm_wav(folder.path / "Bass.wav", 8000, 1, 16, 80000);
+  write_pcm_wav(folder.path / "Piano.wav", 8000, 1, 16, 80000);
+  Transport original(prepare_stems(folder.path));
+  original.set_track_volume(0, 0.25);
+  original.set_track_volume(1, 0.75);
+  original.set_track_muted(0, true);
+  original.set_track_solo(1, true);
+  original.set_master_volume(0.375);
+  original.set_master_muted(true);
+  SongConfigurationCapture capture(original, folder.path);
+  const auto saved_file = folder.path / "Saved.plsong";
+  save_song_configuration(saved_file, capture.capture());
+
+  auto session = backend();
+  const auto loaded = open(session.get(), {saved_file});
+  require(loaded.volumes == std::vector<double>({0.25, 0.75}) && loaded.master_volume == 0.375,
+      "Saved volume settings were not restored");
+  const auto silent = volume(session.get(), 0, 0);
+  require(silent.success && silent.volume == 0 && silent.thread == loaded.thread &&
+      silent.thread != std::this_thread::get_id(), "Track volume did not use the owning worker");
+  require(volume(session.get(), 0.8).success, "Stopped master adjustment failed");
+  auto settings = inspect(session.get());
+  require(settings.stopped && settings.volumes == std::vector<double>({0, 0.75}) &&
+      settings.master_volume == 0.8 && settings.muted == loaded.muted &&
+      settings.solo == loaded.solo && settings.master_muted, "Volume changed unrelated settings");
+
+  require(playback(session.get(), PSPlaybackCommandPlay).success, "Play failed");
+  advance_native_output(8000);
+  require(volume(session.get(), 0.5, 1).success && volume(session.get(), 0.2).success,
+      "Live adjustment failed");
+  auto state = playback(session.get(), PSPlaybackCommandInspect).state;
+  require(state.status == PSPlaybackStatusPlaying && state.position_seconds == 1,
+      "Live volume adjustment changed transport state or position");
+  require(playback(session.get(), PSPlaybackCommandPause).success, "Pause failed");
+  require(volume(session.get(), 1, 0).success && volume(session.get(), 1).success,
+      "Paused reset to original volume failed");
+  settings = inspect(session.get());
+  state = playback(session.get(), PSPlaybackCommandInspect).state;
+  require(settings.volumes == std::vector<double>({1, 0.5}) && settings.master_volume == 1 &&
+      state.status == PSPlaybackStatusPaused && state.position_seconds == 1,
+      "Paused volume reset changed another track or the retained position");
+  require(playback(session.get(), PSPlaybackCommandStop).success && volume(session.get(), 0).success,
+      "Stopped master silence failed");
+  require(inspect(session.get()).master_volume == 0, "Master did not reach silence");
+  require(open(session.get(), {folder.path / "missing.wav"}).status == PSLoadStatusFailed &&
+      inspect(session.get()).master_volume == 0, "Failed loading discarded volume edits");
+  const auto replacement = open(session.get(), {folder.path / "Piano.wav"});
+  require(replacement.volumes == std::vector<double>({1}) && replacement.master_volume == 1,
+      "A replacement inherited the previous song's volume settings");
+}
+
+void volume_failures() {
+  auto session = backend();
+  require(!volume(session.get(), 0.5).success && !volume(session.get(), 0.5, 0).success,
+      "Volume was accepted without a song");
+  TempFolder folder;
+  write_pcm_wav(folder.path / "Bass.wav", 8000, 1, 16, 8000);
+  require(open(session.get(), {folder.path}).status == PSLoadStatusLoaded, "Loading failed");
+  for (const auto level : {-0.01, 1.01, std::numeric_limits<double>::quiet_NaN(),
+       std::numeric_limits<double>::infinity(), -std::numeric_limits<double>::infinity()}) {
+    const auto track = volume(session.get(), level, 0);
+    const auto master = volume(session.get(), level);
+    require(!track.success && !track.error.empty() && !master.success && !master.error.empty(),
+        "An invalid level did not report failure");
+  }
+  const auto unknown = volume(session.get(), 0.5, 1);
+  require(!unknown.success && !unknown.error.empty(), "Unknown track was accepted");
+  const auto unchanged = inspect(session.get());
+  require(unchanged.volumes == std::vector<double>({1}) && unchanged.master_volume == 1 && unchanged.stopped,
+      "Rejected volume edits changed the song");
+  const auto ignore = [](void *, const PSVolumeResult *) {};
+  require(!ps_backend_set_track_volume(nullptr, 0, 1, ignore, nullptr) &&
+      !ps_backend_set_master_volume(nullptr, 1, ignore, nullptr) &&
+      !ps_backend_set_track_volume(session.get(), 0, 1, nullptr, nullptr) &&
+      !ps_backend_set_master_volume(session.get(), 1, nullptr, nullptr),
+      "Invalid volume API arguments were accepted");
+}
+
+void playback_controls() {
+  auto session = backend();
+  const auto empty = playback(session.get(), PSPlaybackCommandInspect);
+  require(empty.success && !empty.state.has_song, "Empty playback inspection failed");
+  for (const auto command : {PSPlaybackCommandPlay, PSPlaybackCommandPause, PSPlaybackCommandStop}) {
+    const auto reply = playback(session.get(), command);
+    require(!reply.success && !reply.error.empty(), "Playback without a song did not report failure");
+  }
+  TempFolder folder;
+  write_pcm_wav(folder.path / "Bass.wav", 8000, 1, 16, 80000);
+  const auto loaded = open(session.get(), {folder.path});
+  const auto stopped = playback(session.get(), PSPlaybackCommandInspect);
+  require(stopped.success && stopped.state.has_song && stopped.state.status == PSPlaybackStatusStopped &&
+      stopped.state.position_seconds == 0 && stopped.state.duration_seconds == 10,
+      "Loaded song did not begin stopped");
+  require(stopped.thread == loaded.thread && stopped.thread != std::this_thread::get_id(),
+      "Playback did not use the song's owning worker");
+  const auto playing = playback(session.get(), PSPlaybackCommandPlay);
+  require(playing.success && playing.state.status == PSPlaybackStatusPlaying, "Play failed");
+  advance_native_output(8000);
+  const auto paused = playback(session.get(), PSPlaybackCommandPause);
+  require(paused.success && paused.state.status == PSPlaybackStatusPaused && paused.state.position_seconds == 1,
+      "Pause did not retain the position");
+  advance_native_output(8000);
+  require(playback(session.get(), PSPlaybackCommandInspect).state.position_seconds == 1,
+      "Paused position continued advancing");
+  const auto resumed = playback(session.get(), PSPlaybackCommandPlay);
+  require(resumed.success && resumed.state.status == PSPlaybackStatusPlaying && resumed.state.position_seconds == 1,
+      "Play did not resume from the retained position");
+  advance_native_output(8000);
+  const auto reset = playback(session.get(), PSPlaybackCommandStop);
+  require(reset.success && reset.state.status == PSPlaybackStatusStopped && reset.state.position_seconds == 0,
+      "Stop did not reset playback");
+  advance_native_output(8000);
+  require(playback(session.get(), PSPlaybackCommandInspect).state.position_seconds == 0,
+      "Stopped position continued advancing");
+  require(playback(session.get(), PSPlaybackCommandPlay).success, "Restart failed");
+  finish_native_output();
+  const auto ended = playback(session.get(), PSPlaybackCommandInspect);
+  require(ended.success && ended.state.status == PSPlaybackStatusEnded && ended.state.position_seconds == 10,
+      "Natural completion was not reflected in the playback state");
+  const auto replayed = playback(session.get(), PSPlaybackCommandPlay);
+  require(replayed.success && replayed.state.status == PSPlaybackStatusPlaying && replayed.state.position_seconds == 0,
+      "Play at the end did not restart the song");
+  const auto failed = open(session.get(), {folder.path / "missing.wav"});
+  require(failed.status == PSLoadStatusFailed &&
+      playback(session.get(), PSPlaybackCommandInspect).state.status == PSPlaybackStatusPlaying,
+      "Failed loading changed playback");
+  require(open(session.get(), {folder.path}).status == PSLoadStatusLoaded &&
+      playback(session.get(), PSPlaybackCommandInspect).state.status == PSPlaybackStatusStopped,
+      "Replacing a playing song did not leave the new song stopped");
+}
+
+void collections(const fs::path &fixtures) {
+  auto session = backend();
+  require(inspect(session.get()).status == PSLoadStatusEmpty, "New backend already had a song");
+  TempFolder folder;
+  const auto bass = folder.path / "Bass.wav", piano = folder.path / "Piano.WAV";
+  write_pcm_wav(bass, 8000, 1, 16, 8000);
+  write_pcm_wav(piano, 8000, 2, 16, 16000);
+  auto song = open(session.get(), {folder.path});
+  require(song.status == PSLoadStatusLoaded && song.stopped && song.duration == 2 &&
+      song.sample_rate == 8000 && song.names == std::vector<std::string>{"Bass", "Piano"}, "Folder failed");
+  require(song.thread != std::this_thread::get_id(), "Loading ran on the caller thread");
+  auto selected = open(session.get(), {piano, bass});
+  require(selected.status == PSLoadStatusLoaded && selected.names.front() == "Piano" &&
+      selected.thread == song.thread && selected.master_volume == 1 && !selected.master_muted,
+      "Selected files lost order, defaults, or worker ownership");
+  const auto bad = folder.path / "Wrong.wav";
+  write_pcm_wav(bad, 44100, 1, 16, 100);
+  require(open(session.get(), {bass, bad}).status == PSLoadStatusFailed, "Mismatched rates were accepted");
+  require(open(session.get(), {bass, fixtures / "tone.m4a"}).status == PSLoadStatusFailed,
+      "Mixed formats were accepted");
+  require(open(session.get(), {folder.path, bass}).status == PSLoadStatusFailed,
+      "Mixed folder and file selection was accepted");
+  require(inspect(session.get()).names == selected.names, "A failed load replaced the current song");
+  for (const auto *name : {"tone.m4a", "tone-alac.m4a"}) {
+    const auto compressed = open(session.get(), {fixtures / name});
+    require(compressed.status == PSLoadStatusLoaded && compressed.stopped && compressed.sample_rate == 44100,
+        "Compressed selection failed");
+  }
+}
+
+void configuration() {
+  TempFolder folder;
+  write_pcm_wav(folder.path / "Bass.wav", 8000, 1, 16, 8000);
+  Transport original(prepare_stems(folder.path));
+  original.set_track_volume(0, 0.25);
+  original.set_track_muted(0, true);
+  original.set_track_solo(0, true);
+  original.set_master_volume(0.375);
+  original.set_master_muted(true);
+  SongConfigurationCapture capture(original, folder.path);
+  const auto file = folder.path / "Saved.PLSong";
+  save_song_configuration(file, capture.capture());
+  auto session = backend();
+  const auto saved = open(session.get(), {file});
+  require(saved.status == PSLoadStatusLoaded && saved.stopped && saved.volumes.front() == 0.25 &&
+      saved.muted.front() && saved.solo.front() && saved.master_volume == 0.375 && saved.master_muted,
+      "Saved settings were not restored");
+  fs::remove(folder.path / "Bass.wav");
+  require(open(session.get(), {file}).status == PSLoadStatusFailed, "Missing saved stems were accepted");
+  require(inspect(session.get()).volumes == saved.volumes && fs::exists(file),
+      "Failed restoration lost the current settings or source file");
+}
+
+void write_set(const fs::path &file) {
+  std::ofstream(file) <<
+      "<Ableton><LiveSet><Tracks><AudioTrack><DeviceChain><MainSequencer><Sample>"
+      "<ArrangerAutomation><Events><AudioClip><CurrentStart Value=\"0\"/>"
+      "<CurrentEnd Value=\"1\"/><IsWarped Value=\"false\"/>"
+      "<Loop><LoopStart Value=\"0\"/><StartRelative Value=\"0\"/>"
+      "<LoopEnd Value=\"1\"/><LoopOn Value=\"false\"/></Loop>"
+      "<SampleRef><FileRef><RelativePathType Value=\"3\"/>"
+      "<RelativePath Value=\"Bass.wav\"/></FileRef></SampleRef>"
+      "</AudioClip></Events></ArrangerAutomation></Sample></MainSequencer></DeviceChain>"
+      "</AudioTrack></Tracks><MasterTrack><MasterChain><Mixer>"
+      "<Tempo><Manual Value=\"120\"/></Tempo><TimeSignature><Manual Value=\"201\"/>"
+      "</TimeSignature></Mixer></MasterChain></MasterTrack></LiveSet></Ableton>";
+}
+
+void projects() {
+  TempFolder folder;
+  write_pcm_wav(folder.path / "Bass.wav", 8000, 1, 16, 8000);
+  const auto set = folder.path / "First.als";
+  write_set(set);
+  write_artwork(folder.path / "Album.png", 32, 16);
+  auto session = backend();
+  const auto project = open(session.get(), {folder.path});
+  require(project.status == PSLoadStatusLoaded && project.tempos == 1 && project.meters == 1 &&
+      !project.artwork.empty() && project.width == 32 && project.height == 16 && project.stopped,
+      "Project lost timing or artwork");
+  write_set(folder.path / "Second.ALS");
+  const auto ambiguous = open(session.get(), {folder.path});
+  require(ambiguous.status == PSLoadStatusSelectionRequired && ambiguous.candidates.size() == 2,
+      "Multiple sets did not require selection");
+  require(inspect(session.get()).artwork == project.artwork, "Selection request discarded the current song");
+  require(open(session.get(), {folder.path}, &set).status == PSLoadStatusLoaded, "Explicit choice failed");
+  const auto outside = folder.path.parent_path() / "Outside.als";
+  require(open(session.get(), {folder.path}, &outside).status == PSLoadStatusFailed, "Outside choice accepted");
+  fs::remove(folder.path / "Album.png");
+  require(inspect(session.get()).artwork == project.artwork, "Artwork depended on the source file");
+  const auto direct = open(session.get(), {set});
+  require(direct.status == PSLoadStatusLoaded && direct.tempos == 1 && direct.artwork.empty(),
+      "Direct set import failed or inherited artwork");
+  std::ofstream(folder.path / "Album.png") << "invalid";
+  require(open(session.get(), {folder.path}, &set).status == PSLoadStatusLoaded,
+      "Invalid optional artwork prevented importing");
+}
+
+void admission() {
+  auto session = backend();
+  Completion unused;
+  require(!ps_backend_playback(nullptr, PSPlaybackCommandInspect, PlaybackCompletion::receive, nullptr) &&
+      !ps_backend_playback(session.get(), PSPlaybackCommandInspect, nullptr, nullptr),
+      "Invalid playback API request was accepted");
+  const char *empty = "";
+  require(!ps_backend_open(session.get(), &empty, 1, nullptr, Completion::receive, &unused) &&
+      !ps_backend_open(session.get(), &empty, 257, nullptr, Completion::receive, &unused) &&
+      !ps_backend_inspect(nullptr, Completion::receive, &unused) &&
+      !ps_backend_inspect(session.get(), nullptr, nullptr), "Invalid API request was accepted");
+  struct Gate {
+    std::promise<void> entered;
+    std::shared_future<void> release;
+  };
+  std::promise<void> release;
+  Gate gate{{}, release.get_future().share()};
+  auto entered = gate.entered.get_future();
+  require(ps_backend_inspect(session.get(), [](void *context, const PSLoadResult *) {
+    auto &gate = *static_cast<Gate *>(context);
+    gate.entered.set_value();
+    gate.release.wait_for(10s);
+  }, &gate), "Gate request failed");
+  require(entered.wait_for(10s) == std::future_status::ready, "Worker did not reach the gate");
+  TempFolder folder;
+  write_pcm_wav(folder.path / "Bass.wav", 8000, 1, 16, 8000);
+  auto queued = std::make_unique<Completion>();
+  auto future = queued->promise.get_future();
+  bool accepted;
+  {
+    const auto source = folder.path.string();
+    const char *path = source.c_str();
+    accepted = ps_backend_open(session.get(), &path, 1, nullptr, Completion::receive, queued.get());
+  }
+  if (accepted) queued.release();
+  const bool overlapped = ps_backend_inspect(session.get(), Completion::receive, &unused);
+  const bool playback_overlap = ps_backend_playback(session.get(), PSPlaybackCommandPlay,
+      PlaybackCompletion::receive, nullptr);
+  const auto ignore_volume = [](void *, const PSVolumeResult *) {};
+  const bool track_overlap = ps_backend_set_track_volume(session.get(), 0, 0.5, ignore_volume, nullptr);
+  const bool master_overlap = ps_backend_set_master_volume(session.get(), 0.5, ignore_volume, nullptr);
+  const auto ignore_mixer = [](void *, const PSTrackMixerResult *) {};
+  const bool mixer_overlap = ps_backend_set_track_mixer(session.get(), PSTrackMixerCommandMute,
+      0, true, ignore_mixer, nullptr);
+  const auto ignore_master_mute = [](void *, const PSMasterMuteResult *) {};
+  const bool master_mute_overlap = ps_backend_set_master_muted(session.get(), true, ignore_master_mute, nullptr);
+  const auto ignore_signal = [](void *, const PSSignalResult *) {};
+  const bool signal_overlap = ps_backend_signal_levels(session.get(), ignore_signal, nullptr);
+  release.set_value();
+  require(!signal_overlap, "Signals overlapped a queued loading request");
+  require(!master_mute_overlap, "Master mute overlapped a queued loading request");
+  require(!mixer_overlap, "Mixer request overlapped a queued loading request");
+  require(!track_overlap && !master_overlap, "Volume overlapped a queued loading request");
+  require(!playback_overlap, "Playback overlapped a queued loading request");
+  require(accepted && !overlapped, "Overlapping request was not rejected");
+  const auto copied = Completion::wait(std::move(future));
+  require(copied.status == PSLoadStatusLoaded && copied.names.front() == "Bass",
+      "Queued request did not own its input paths");
+}
+} // namespace
+
+int main(int argc, char **argv) {
+  try {
+    require(argc == 3, "Choose a test case and fixture folder");
+    const std::string name = argv[1];
+    if (name == "collections") collections(argv[2]);
+    else if (name == "configuration") configuration();
+    else if (name == "projects") projects();
+    else if (name == "admission") admission();
+    else if (name == "playback") playback_controls();
+    else if (name == "volumes") volumes();
+    else if (name == "volume_failures") volume_failures();
+    else if (name == "track_mixer") track_mixer();
+    else if (name == "track_mixer_failures") track_mixer_failures();
+    else if (name == "master_mute") master_mute_controls();
+    else if (name == "signals") signal_readings();
+    else throw std::invalid_argument("Unknown backend test case");
+  } catch (const std::exception &error) {
+    std::cerr << error.what() << '\n';
+    return 1;
+  }
+}
