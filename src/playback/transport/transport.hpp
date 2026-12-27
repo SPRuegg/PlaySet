@@ -51,6 +51,7 @@ public:
   [[nodiscard]] std::span<const StemInfo> stems() const noexcept;
   [[nodiscard]] TransportSnapshot snapshot();
   [[nodiscard]] SignalSnapshot signal_levels();
+  [[nodiscard]] std::uint64_t clipped_samples() const noexcept;
 
 private:
   std::vector<StemInfo> stems_;

@@ -28,6 +28,17 @@ struct LoadedSong {
   std::vector<std::string> warnings;
 };
 
+PSPlaybackState playback_state(const TransportSnapshot &snapshot) {
+  PSPlaybackStatus status = PSPlaybackStatusStopped;
+  switch (snapshot.status) {
+  case TransportStatus::stopped: status = PSPlaybackStatusStopped; break;
+  case TransportStatus::playing: status = PSPlaybackStatusPlaying; break;
+  case TransportStatus::paused: status = PSPlaybackStatusPaused; break;
+  case TransportStatus::ended: status = PSPlaybackStatusEnded; break;
+  }
+  return {true, status, snapshot.position_seconds, snapshot.duration_seconds};
+}
+
 std::string extension(const fs::path &file) {
   auto value = file.extension().string();
   for (auto &c : value) if (c >= 'A' && c <= 'Z') c = static_cast<char>(c + ('a' - 'A'));
@@ -143,6 +154,7 @@ struct Request {
   PSTrackMixerCommand mixer_command = PSTrackMixerCommandMute;
   bool enabled = false;
   PSMasterMuteCompletion master_mute_completion = nullptr;
+  PSSignalCompletion signal_completion = nullptr;
   void *context;
 };
 } // namespace
@@ -193,15 +205,7 @@ struct PSBackend {
         case PSPlaybackCommandStop: song.transport->stop(); break;
         case PSPlaybackCommandInspect: break;
         }
-        const auto snapshot = song.transport->snapshot();
-        PSPlaybackStatus status = PSPlaybackStatusStopped;
-        switch (snapshot.status) {
-        case TransportStatus::stopped: status = PSPlaybackStatusStopped; break;
-        case TransportStatus::playing: status = PSPlaybackStatusPlaying; break;
-        case TransportStatus::paused: status = PSPlaybackStatusPaused; break;
-        case TransportStatus::ended: status = PSPlaybackStatusEnded; break;
-        }
-        result.state = {true, status, snapshot.position_seconds, snapshot.duration_seconds};
+        result.state = playback_state(song.transport->snapshot());
       } else if (request.command != PSPlaybackCommandInspect) {
         throw std::runtime_error("Open a song before using playback controls.");
       }
@@ -285,6 +289,50 @@ struct PSBackend {
     request.master_mute_completion(request.context, &result);
   }
 
+  void signal_levels(LoadedSong &song, const Request &request) {
+    PSSignalResult result{};
+    result.error = "Unable to read signal levels.";
+    std::string error;
+    std::vector<PSTrackSignalLevels> tracks;
+    try {
+      if (song.transport) {
+        result.state = playback_state(song.transport->snapshot());
+        const auto snapshot = song.transport->signal_levels();
+        const auto &readings = snapshot.readings;
+        tracks.reserve(readings.track_count);
+        for (size_t id = 0; id < readings.track_count; ++id) {
+          PSTrackSignalLevels track{};
+          track.id = id;
+          for (size_t channel = 0; channel < 2; ++channel) {
+            const auto &pre = readings.tracks[id].pre_fader[channel];
+            const auto &post = readings.tracks[id].post_fader[channel];
+            track.pre_fader[channel] = {pre.peak, pre.rms};
+            track.post_fader[channel] = {post.peak, post.rms};
+          }
+          tracks.push_back(track);
+        }
+        for (size_t channel = 0; channel < 2; ++channel) {
+          const auto &output = readings.output[channel];
+          result.output[channel] = {output.peak, output.rms};
+        }
+        result.tracks = tracks.data();
+        result.track_count = tracks.size();
+        result.frames = readings.frames;
+        result.generation = snapshot.generation;
+        result.first_frame = snapshot.first_frame;
+        result.end_frame = snapshot.end_frame;
+        result.clipped_samples = readings.clipped_samples;
+        result.total_clipped_samples = song.transport->clipped_samples();
+      }
+      result.success = true;
+      result.error = nullptr;
+    } catch (const std::exception &failure) {
+      try { error = failure.what(); result.error = error.c_str(); } catch (...) {}
+    } catch (...) {}
+    complete_request();
+    request.signal_completion(request.context, &result);
+  }
+
   void run() {
     LoadedSong current;
     while (true) {
@@ -294,6 +342,10 @@ struct PSBackend {
         ready.wait(lock, [this] { return closing || pending; });
         if (!pending) return;
         request = std::move(pending);
+      }
+      if (request->signal_completion) {
+        signal_levels(current, *request);
+        continue;
       }
       if (request->master_mute_completion) {
         set_master_muted(current, *request);
@@ -450,6 +502,16 @@ bool ps_backend_set_master_muted(PSBackend *backend, bool muted,
     auto request = std::make_unique<Request>();
     request->enabled = muted;
     request->master_mute_completion = completion;
+    request->context = context;
+    return backend->submit(std::move(request));
+  } catch (...) { return false; }
+}
+
+bool ps_backend_signal_levels(PSBackend *backend, PSSignalCompletion completion, void *context) {
+  if (!backend || !completion) return false;
+  try {
+    auto request = std::make_unique<Request>();
+    request->signal_completion = completion;
     request->context = context;
     return backend->submit(std::move(request));
   } catch (...) { return false; }

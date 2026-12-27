@@ -7,6 +7,7 @@
 #include "playback/transport/transport.hpp"
 
 #include <chrono>
+#include <cmath>
 #include <fstream>
 #include <future>
 #include <iostream>
@@ -379,6 +380,179 @@ void master_mute_controls() {
       "A replacement inherited master settings");
 }
 
+struct SignalReply {
+  PSSignalResult value;
+  std::vector<PSTrackSignalLevels> tracks;
+  std::string error;
+  std::thread::id thread;
+
+  explicit SignalReply(const PSSignalResult &result)
+      : value(result), error(result.error ? result.error : ""), thread(std::this_thread::get_id()) {
+    if (result.track_count) tracks.assign(result.tracks, result.tracks + result.track_count);
+    value.tracks = nullptr;
+    value.error = nullptr;
+  }
+};
+
+struct SignalCompletion {
+  std::promise<SignalReply> promise;
+  static void receive(void *context, const PSSignalResult *result) {
+    std::unique_ptr<SignalCompletion> completion(static_cast<SignalCompletion *>(context));
+    try { completion->promise.set_value(SignalReply(*result)); }
+    catch (...) { completion->promise.set_exception(std::current_exception()); }
+  }
+};
+
+SignalReply signals(PSBackend *backend, std::size_t frames = 0) {
+  if (frames) render_native_output(frames);
+  auto completion = std::make_unique<SignalCompletion>();
+  auto future = completion->promise.get_future();
+  require(ps_backend_signal_levels(backend, SignalCompletion::receive, completion.get()),
+      "Signal request was not accepted");
+  completion.release();
+  require(future.wait_for(10s) == std::future_status::ready, "Signal request did not complete");
+  auto reply = future.get();
+  require(reply.value.success && reply.error.empty(), "Signal request failed");
+  return reply;
+}
+
+void near(double actual, double expected) {
+  require(std::abs(actual - expected) < 1e-6, "Unexpected signal amplitude");
+}
+
+void silent(const SignalReply &reply, std::size_t count) {
+  require(reply.tracks.size() == count && reply.value.frames == 0 && reply.value.clipped_samples == 0 &&
+      reply.value.first_frame == reply.value.end_frame, "Inactive readings retained previous measurements");
+  for (size_t channel = 0; channel < 2; ++channel) {
+    near(reply.value.output[channel].peak, 0);
+    near(reply.value.output[channel].rms, 0);
+    for (const auto &track : reply.tracks) {
+      near(track.pre_fader[channel].peak, 0);
+      near(track.pre_fader[channel].rms, 0);
+      near(track.post_fader[channel].peak, 0);
+      near(track.post_fader[channel].rms, 0);
+    }
+  }
+}
+
+void signal_readings() {
+  auto session = backend();
+  const auto empty = signals(session.get());
+  require(!empty.value.state.has_song && empty.value.total_clipped_samples == 0, "Empty signals had a song");
+  silent(empty, 0);
+  const auto ignore = [](void *, const PSSignalResult *) {};
+  require(!ps_backend_signal_levels(nullptr, ignore, nullptr) &&
+      !ps_backend_signal_levels(session.get(), nullptr, nullptr), "Invalid signal arguments were accepted");
+
+  TempFolder folder;
+  for (const auto *name : {"Bass.wav", "Keys.wav", "Piano.wav"})
+    write_pcm_wav(folder.path / name, 8000, 2, 16, 80000);
+  const auto loaded = open(session.get(), {folder.path});
+  silent(signals(session.get()), 3);
+  require(playback(session.get(), PSPlaybackCommandPlay).success, "Play failed");
+  silent(signals(session.get()), 3);
+  const auto active = signals(session.get(), 400);
+  require(active.thread == loaded.thread && active.thread != std::this_thread::get_id() &&
+      active.value.state.status == PSPlaybackStatusPlaying && active.value.frames == 400 &&
+      active.value.first_frame == 0 && active.value.end_frame == 400,
+      "Signals lost worker ownership, playback state, or frame range");
+  near(active.value.state.position_seconds, 0.05);
+  for (size_t id = 0; id < 3; ++id) {
+    require(active.tracks[id].id == id, "Signal track IDs lost order");
+    near(active.tracks[id].pre_fader[0].peak, 0.25);
+    near(active.tracks[id].pre_fader[1].rms, 0.5);
+    near(active.tracks[id].post_fader[1].peak, 0.5);
+  }
+  near(active.value.output[0].peak, 0.75);
+  near(active.value.output[1].rms, 1.5);
+  require(active.value.clipped_samples == 400 && active.value.total_clipped_samples == 400,
+      "Output clipping or levels were limited before reporting");
+  const auto repeated = signals(session.get());
+  require(repeated.value.first_frame == active.value.first_frame &&
+      repeated.value.end_frame == active.value.end_frame && repeated.value.total_clipped_samples == 400,
+      "Reading signals rendered audio or counted clipping twice");
+
+  require(mixer(session.get(), PSTrackMixerCommandSolo, 2, true).success, "Solo setup failed");
+  const auto soloed = signals(session.get(), 1600);
+  near(soloed.tracks[0].pre_fader[1].peak, 0.5);
+  near(soloed.tracks[0].post_fader[1].peak, 0);
+  near(soloed.tracks[1].pre_fader[0].peak, 0.25);
+  near(soloed.tracks[1].post_fader[0].peak, 0);
+  require(volume(session.get(), 0, 0).success && mixer(session.get(), PSTrackMixerCommandMute, 1, true).success,
+      "Mixer setup failed");
+  const auto controlled = signals(session.get(), 1600);
+  for (const auto &track : controlled.tracks) {
+    near(track.pre_fader[0].rms, 0.25);
+    near(track.pre_fader[1].peak, 0.5);
+  }
+  near(controlled.tracks[0].post_fader[0].peak, 0);
+  near(controlled.tracks[1].post_fader[1].rms, 0);
+  near(controlled.value.output[0].peak, 0.25);
+  near(controlled.value.output[1].rms, 0.5);
+  require(controlled.value.clipped_samples == 0 && controlled.value.total_clipped_samples >= 400,
+      "A later unclipped window discarded the cumulative clipping count");
+  require(mixer(session.get(), PSTrackMixerCommandSolo, 1, true).success, "Muted Solo setup failed");
+  const auto muted_solo = signals(session.get(), 1600);
+  near(muted_solo.tracks[1].pre_fader[1].peak, 0.5);
+  near(muted_solo.value.output[1].peak, 0);
+  require(mixer(session.get(), PSTrackMixerCommandSolo, 2, true).success, "Solo restoration failed");
+  require(volume(session.get(), 0.5).success, "Master volume failed");
+  near(signals(session.get(), 1600).value.output[1].peak, 0.25);
+  require(master_mute(session.get(), true).success, "Master mute failed");
+  const auto muted = signals(session.get(), 1600);
+  near(muted.value.output[1].peak, 0);
+  near(muted.tracks[2].pre_fader[1].peak, 0.5);
+  near(muted.tracks[2].post_fader[1].peak, 0.5);
+  require(volume(session.get(), 0.75).success && master_mute(session.get(), false).success, "Master unmute failed");
+  near(signals(session.get(), 1600).value.output[1].rms, 0.375);
+
+  require(playback(session.get(), PSPlaybackCommandPause).success, "Pause failed");
+  const auto paused = signals(session.get());
+  silent(paused, 3);
+  require(paused.value.total_clipped_samples >= 400, "Pause reset cumulative clipping");
+  require(playback(session.get(), PSPlaybackCommandPlay).success, "Resume failed");
+  const auto resumed = signals(session.get());
+  silent(resumed, 3);
+  require(resumed.value.generation > paused.value.generation, "Resume reused previous readings");
+  require(playback(session.get(), PSPlaybackCommandStop).success, "Stop failed");
+  silent(signals(session.get()), 3);
+  require(playback(session.get(), PSPlaybackCommandPlay).success, "Replay failed");
+  (void)signals(session.get(), 400);
+  finish_native_output();
+  const auto ended = signals(session.get());
+  silent(ended, 3);
+  require(ended.value.state.status == PSPlaybackStatusEnded, "Signal inspection missed playback ending");
+  require(open(session.get(), {folder.path / "Bass.wav"}).status == PSLoadStatusLoaded, "Replacement failed");
+  const auto replacement = signals(session.get());
+  silent(replacement, 1);
+  require(replacement.value.total_clipped_samples == 0, "Replacement inherited clipping history");
+  near(active.tracks[0].pre_fader[0].peak, 0.25);
+  require(playback(session.get(), PSPlaybackCommandPlay).success, "Replacement play failed");
+  const auto retained = signals(session.get(), 400);
+  require(open(session.get(), {folder.path / "missing.wav"}).status == PSLoadStatusFailed,
+      "Missing source was accepted");
+  const auto after_failure = signals(session.get());
+  require(after_failure.value.generation == retained.value.generation &&
+      after_failure.value.end_frame == retained.value.end_frame, "Failed loading discarded current readings");
+  near(after_failure.tracks[0].pre_fader[0].peak, 0.25);
+
+  const auto silence_file = folder.path / "Silence.wav";
+  write_pcm_wav(silence_file, 8000, 1, 16, 8000);
+  {
+    std::fstream source(silence_file, std::ios::in | std::ios::out | std::ios::binary);
+    source.seekp(44);
+    const std::string zeros(16000, '\0');
+    source.write(zeros.data(), static_cast<std::streamsize>(zeros.size()));
+    require(source.good(), "Could not write silence fixture");
+  }
+  require(open(session.get(), {silence_file}).status == PSLoadStatusLoaded &&
+      playback(session.get(), PSPlaybackCommandPlay).success, "Silent source failed");
+  const auto silence = signals(session.get(), 400);
+  require(silence.value.frames == 400 && silence.value.clipped_samples == 0, "Silent audio lost its measurement window");
+  near(silence.tracks[0].pre_fader[0].peak, 0);
+  near(silence.value.output[1].rms, 0);
+}
+
 void volumes() {
   TempFolder folder;
   write_pcm_wav(folder.path / "Bass.wav", 8000, 1, 16, 80000);
@@ -655,7 +829,10 @@ void admission() {
       0, true, ignore_mixer, nullptr);
   const auto ignore_master_mute = [](void *, const PSMasterMuteResult *) {};
   const bool master_mute_overlap = ps_backend_set_master_muted(session.get(), true, ignore_master_mute, nullptr);
+  const auto ignore_signal = [](void *, const PSSignalResult *) {};
+  const bool signal_overlap = ps_backend_signal_levels(session.get(), ignore_signal, nullptr);
   release.set_value();
+  require(!signal_overlap, "Signals overlapped a queued loading request");
   require(!master_mute_overlap, "Master mute overlapped a queued loading request");
   require(!mixer_overlap, "Mixer request overlapped a queued loading request");
   require(!track_overlap && !master_overlap, "Volume overlapped a queued loading request");
@@ -681,6 +858,7 @@ int main(int argc, char **argv) {
     else if (name == "track_mixer") track_mixer();
     else if (name == "track_mixer_failures") track_mixer_failures();
     else if (name == "master_mute") master_mute_controls();
+    else if (name == "signals") signal_readings();
     else throw std::invalid_argument("Unknown backend test case");
   } catch (const std::exception &error) {
     std::cerr << error.what() << '\n';

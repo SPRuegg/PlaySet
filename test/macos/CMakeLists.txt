@@ -14,7 +14,7 @@ set_target_properties(native_song_backend_test PROPERTIES
 target_compile_options(native_song_backend_test PRIVATE -Wall -Wextra -Wpedantic)
 add_dependencies(native_song_backend_test playset_test_fixtures)
 foreach(case IN ITEMS collections configuration projects admission playback volumes volume_failures
-    track_mixer track_mixer_failures master_mute)
+    track_mixer track_mixer_failures master_mute signals)
   add_test(NAME macos.song_backend_${case} COMMAND native_song_backend_test "${case}"
     "${PROJECT_BINARY_DIR}/test/fixtures")
   set_tests_properties(macos.song_backend_${case} PROPERTIES TIMEOUT 30)
@@ -45,6 +45,7 @@ add_custom_command(OUTPUT "${NATIVE_SWIFT_TEST_BINARY}"
     "$<IF:$<CONFIG:Debug>,-Onone,-O>"
     -import-objc-header "${PROJECT_SOURCE_DIR}/src/macos/backend/song_backend.h"
     "${PROJECT_SOURCE_DIR}/src/macos/backend/SongBackend.swift"
+    "${PROJECT_SOURCE_DIR}/src/macos/backend/SignalReadings.swift"
     "${CMAKE_CURRENT_SOURCE_DIR}/song_backend_swift_test.swift"
     "$<TARGET_FILE:native_swift_backend_support>"
     -Xlinker -rpath -Xlinker "$<TARGET_FILE_DIR:native_swift_backend_support>"
@@ -52,6 +53,7 @@ add_custom_command(OUTPUT "${NATIVE_SWIFT_TEST_BINARY}"
   DEPENDS native_swift_backend_support
     "${PROJECT_SOURCE_DIR}/src/macos/backend/song_backend.h"
     "${PROJECT_SOURCE_DIR}/src/macos/backend/SongBackend.swift"
+    "${PROJECT_SOURCE_DIR}/src/macos/backend/SignalReadings.swift"
     "${CMAKE_CURRENT_SOURCE_DIR}/song_backend_swift_test.swift"
   VERBATIM COMMAND_EXPAND_LISTS)
 add_custom_target(native_swift_backend_test ALL DEPENDS "${NATIVE_SWIFT_TEST_BINARY}")

@@ -98,6 +98,22 @@ Master mute uses the same worker, callback lifetime, and single-request admissio
 
 In Swift, call `SongBackend.setMasterMuted()`. It waits alongside the other requests and returns the applied state or a failure message, so you can update your displayed state after the backend applies the change.
 
+## Reading signal levels
+
+Use `ps_backend_signal_levels()` to read the loaded song's existing audio measurements. You receive playback state and signal readings in one callback, without copying track names, artwork, or the whole song summary. An empty backend returns a successful result with no tracks and no active signal.
+
+Each track entry carries its ID, pre-fader readings, and post-fader readings. The two entries in each stereo array are left, then right. Each channel has a peak and RMS value expressed as linear amplitude: `0` is silence, and values can exceed `1`.
+
+Pre-fader readings show the source before track volume, mute, solo, or mixing. You can still measure that activity with the fader at zero, the track muted, or another track soloed. Post-fader readings follow the actual smoothed track adjustment. Output readings follow master volume and mute, and are measured before limiting, so an overload remains visible in the reported amplitude.
+
+`frames`, `first_frame`, and `end_frame` describe the measured source-frame window. `generation` changes when playback invalidates earlier readings, such as when resuming or stopping. Repeated inspection can return the same window; reading it does not render more audio or advance playback. Paused, stopped, and ended playback return zero current levels and no measured frames.
+
+You receive two clipping counts. `clipped_samples` belongs to the returned measurement window. `total_clipped_samples` is the running count for the loaded transport, so comparing successive totals lets you notice brief clipping even if you missed its window. That total can include samples newer than the returned window. It persists through Pause, Stop, and replay, and starts over when another song loads. A nonzero total is history, not an indication that inactive playback has a signal.
+
+Like the other requests, signal inspection runs on the owning worker and calls back once when accepted. It reads measurements already published by playback; it does not ask the audio thread to wait, allocate memory, or render on demand. The worker copies the active track entries into the reply. Copy those entries and any error text before returning from your callback, since their pointers are only valid during that callback.
+
+In Swift, `SongBackend.signalLevels()` waits its turn with the other backend requests and returns owned `SignalReadings` values or a failure message. Await each refresh before requesting the next one, so a slow load or transport operation does not accumulate inspection requests. Discard readings requested for an earlier song when you replace it.
+
 ## Preserving the current song
 
 A replacement is fully prepared, including its result summary, before the backend exchanges it for the current song. Missing files, invalid collections, fingerprint mismatches, selection requests, or failed preparation leave the previous song owned by the backend.

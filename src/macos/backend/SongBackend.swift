@@ -244,6 +244,28 @@ private nonisolated func finishMasterMuteRequest(
     }
 }
 
+private final class SignalCompletion: Sendable {
+    let continuation: CheckedContinuation<SignalResult, Never>
+
+    init(_ continuation: CheckedContinuation<SignalResult, Never>) {
+        self.continuation = continuation
+    }
+}
+
+private nonisolated func finishSignalRequest(
+    _ context: UnsafeMutableRawPointer?, _ result: UnsafePointer<PSSignalResult>?
+) {
+    guard let context, let result else { return }
+    let completion = Unmanaged<SignalCompletion>.fromOpaque(context).takeRetainedValue()
+    let value = result.pointee
+    if value.success {
+        completion.continuation.resume(returning: .updated(SignalReadings(value)))
+    } else {
+        completion.continuation.resume(returning: .failed(
+            value.error.map { String(cString: $0) } ?? "The signal readings could not be obtained."))
+    }
+}
+
 // Actor methods can interleave at await points; hold admission until the native callback finishes.
 private actor BackendRequestGate {
     private var busy = false
@@ -372,6 +394,19 @@ final class SongBackend: Sendable {
             if !ps_backend_set_master_muted(native.value, muted, finishMasterMuteRequest, context.toOpaque()) {
                 context.release()
                 continuation.resume(returning: .failed("The master mute request could not be started. Please try again."))
+            }
+        }
+        await requests.release()
+        return result
+    }
+
+    func signalLevels() async -> SignalResult {
+        await requests.acquire()
+        let result: SignalResult = await withCheckedContinuation { continuation in
+            let context = Unmanaged.passRetained(SignalCompletion(continuation))
+            if !ps_backend_signal_levels(native.value, finishSignalRequest, context.toOpaque()) {
+                context.release()
+                continuation.resume(returning: .failed("The signal reading request could not be started. Please try again."))
             }
         }
         await requests.release()

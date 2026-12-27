@@ -111,6 +111,32 @@ typedef struct PSMasterMuteResult {
   const char *error;
 } PSMasterMuteResult;
 
+typedef struct PSSignalLevel {
+  double peak;
+  double rms;
+} PSSignalLevel;
+
+typedef struct PSTrackSignalLevels {
+  size_t id;
+  PSSignalLevel pre_fader[2];
+  PSSignalLevel post_fader[2];
+} PSTrackSignalLevels;
+
+typedef struct PSSignalResult {
+  bool success;
+  PSPlaybackState state;
+  const PSTrackSignalLevels *tracks;
+  size_t track_count;
+  PSSignalLevel output[2];
+  uint64_t frames;
+  uint64_t generation;
+  int64_t first_frame;
+  int64_t end_frame;
+  uint64_t clipped_samples;
+  uint64_t total_clipped_samples;
+  const char *error;
+} PSSignalResult;
+
 // Results and their pointers are read-only and valid only during the callback.
 // Callbacks run on the backend worker. Copy what you need before returning;
 // dispatch UI work to the main thread and never destroy the backend here.
@@ -120,6 +146,7 @@ typedef void (*PSPlaybackCompletion)(void *context, const PSPlaybackResult *resu
 typedef void (*PSVolumeCompletion)(void *context, const PSVolumeResult *result);
 typedef void (*PSTrackMixerCompletion)(void *context, const PSTrackMixerResult *result);
 typedef void (*PSMasterMuteCompletion)(void *context, const PSMasterMuteResult *result);
+typedef void (*PSSignalCompletion)(void *context, const PSSignalResult *result);
 
 PSBackend *ps_backend_create(void);
 // Waits for accepted work and releases playback on its owning worker thread.
@@ -156,6 +183,11 @@ bool ps_backend_set_track_mixer(PSBackend *backend, PSTrackMixerCommand command,
 // Uses the same worker, admission, and callback lifetime rules as volume requests.
 bool ps_backend_set_master_muted(PSBackend *backend, bool muted,
                                  PSMasterMuteCompletion completion, void *context);
+
+// Copies existing measurements on the owning worker; does not render or wait for audio.
+// Stereo arrays use left, right order and linear amplitudes. Inactive playback is silent.
+// Uses the same admission and callback lifetime rules as the other requests.
+bool ps_backend_signal_levels(PSBackend *backend, PSSignalCompletion completion, void *context);
 
 #ifdef __cplusplus
 }
