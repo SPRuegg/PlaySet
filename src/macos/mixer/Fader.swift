@@ -1,8 +1,9 @@
 import SwiftUI
 
-struct Fader: View {
+struct Fader<Meters: View>: View {
     let name: String
     @Binding var level: Double
+    let meters: Meters
     let focus: FocusState<Int?>.Binding
     let focusIndex: Int
     let onDragStateChange: (Bool) -> Void
@@ -40,6 +41,11 @@ struct Fader: View {
             let thumbY = FaderStyle.thumbHeight / 2 + FaderScale.position(for: level) * travel
 
             ZStack(alignment: .topLeading) {
+                meters
+                    .frame(width: 12, height: geometry.size.height)
+                    .position(x: -6, y: geometry.size.height / 2)
+                    .allowsHitTesting(false)
+
                 ForEach(0...FaderScale.decibels.count, id: \.self) { index in
                     let y = FaderStyle.thumbHeight / 2
                         + Double(index) / Double(FaderScale.decibels.count) * travel

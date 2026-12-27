@@ -8,14 +8,55 @@ private func require(_ condition: Bool, _ message: String) throws {
     if !condition { throw CheckFailure(message: message) }
 }
 
+private func copiedSignalReadings() throws {
+    var track = PSTrackSignalLevels(id: 7,
+        pre_fader: (PSSignalLevel(peak: 0.25, rms: 0.125), PSSignalLevel(peak: 0.5, rms: 0.25)),
+        post_fader: (PSSignalLevel(peak: 0.1, rms: 0.05), PSSignalLevel(peak: 0.2, rms: 0.1)))
+    let copied = withUnsafePointer(to: &track) { pointer in
+        var result = PSSignalResult()
+        result.success = true
+        result.state.has_song = true
+        result.state.status = PSPlaybackStatusPlaying
+        result.state.position_seconds = 2.5
+        result.state.duration_seconds = 10
+        result.tracks = pointer
+        result.track_count = 1
+        result.output = (PSSignalLevel(peak: 1.5, rms: 0.75), PSSignalLevel(peak: 0.8, rms: 0.4))
+        result.frames = 400
+        result.generation = 8
+        result.first_frame = 100
+        result.end_frame = 500
+        result.clipped_samples = 12
+        result.total_clipped_samples = 900
+        return SignalReadings(result)
+    }
+    track = PSTrackSignalLevels()
+    try require(copied.playback.hasSong && copied.playback.status == .playing && copied.playback.position == 2.5 &&
+                copied.playback.duration == 10 && copied.tracks.count == 1 && copied.tracks[0].id == 7,
+                "Copied signals lost playback state or track identity.")
+    try require(copied.tracks[0].preFader.left.peak == 0.25 && copied.tracks[0].preFader.right.rms == 0.25 &&
+                copied.tracks[0].postFader.left.rms == 0.05 && copied.tracks[0].postFader.right.peak == 0.2 &&
+                copied.output.left.peak == 1.5 && copied.output.right.rms == 0.4,
+                "Copied signals lost channel order, amplitudes, or ownership.")
+    try require(copied.frames == 400 && copied.generation == 8 && copied.firstFrame == 100 &&
+                copied.endFrame == 500 && copied.clippedSamples == 12 && copied.totalClippedSamples == 900,
+                "Copied signals lost measurement timing or clipping counts.")
+}
+
 @main
 struct SongBackendChecks {
     static func main() async throws {
+        try copiedSignalReadings()
         guard CommandLine.arguments.count == 2, let backend = SongBackend() else {
             throw CheckFailure(message: "Choose a fixture folder and create a backend.")
         }
         let source = URL(fileURLWithPath: CommandLine.arguments[1])
             .appendingPathComponent("fingerprint/tone.wav")
+        guard case let .updated(empty) = await backend.signalLevels() else {
+            throw CheckFailure(message: "Empty signal inspection failed.")
+        }
+        try require(!empty.playback.hasSong && empty.tracks.isEmpty && empty.output.left.peak == 0,
+                    "Empty signal readings retained a song or active levels.")
         guard case .failed = await backend.setVolume(.master, to: 0.5) else {
             throw CheckFailure(message: "Volume succeeded without a loaded song.")
         }
@@ -30,6 +71,12 @@ struct SongBackendChecks {
         }
         try require(song.tracks.count == 1 && song.tracks[0].volume == 1 && song.masterVolume == 1,
                     "The Swift adapter lost the loaded settings.")
+        guard case let .updated(stopped) = await backend.signalLevels() else {
+            throw CheckFailure(message: "Stopped signal inspection failed.")
+        }
+        try require(stopped.playback.status == .stopped && stopped.tracks.count == 1 && stopped.frames == 0 &&
+                    stopped.tracks[0].preFader.right.peak == 0 && stopped.totalClippedSamples == 0,
+                    "Stopped signal readings retained activity.")
         for target in [VolumeTarget.track(0), .master] {
             for level in [0.0, 0.375, 1.0] {
                 guard case let .applied(applied) = await backend.setVolume(target, to: level) else {
@@ -58,29 +105,34 @@ struct SongBackendChecks {
         try await withThrowingTaskGroup(of: Void.self) { group in
             for index in 0..<120 {
                 group.addTask {
-                    switch index % 6 {
+                    switch index % 7 {
                     case 0:
                         guard case .loaded = await backend.load([source]) else {
                             throw CheckFailure(message: "Concurrent loading was rejected.")
                         }
                     case 1:
                         let commands: [PlaybackCommand] = [.play, .pause, .stop, .inspect]
-                        let command = commands[(index / 6) % commands.count]
+                        let command = commands[(index / 7) % commands.count]
                         guard case .updated = await backend.playback(command) else {
                             throw CheckFailure(message: "Concurrent transport control was rejected.")
                         }
                     case 2:
                         let commands: [TrackMixerCommand] = [.mute, .solo, .soli]
-                        let command = commands[(index / 6) % commands.count]
+                        let command = commands[(index / 7) % commands.count]
                         guard case let .applied(tracks) = await backend.setTrackMixer(
-                            command, trackID: 0, enabled: (index / 6).isMultiple(of: 2)),
+                            command, trackID: 0, enabled: (index / 7).isMultiple(of: 2)),
                               tracks.count == 1 && tracks[0].id == 0 else {
                             throw CheckFailure(message: "Concurrent mixer adjustment was rejected or lost its track.")
                         }
                     case 3:
-                        let muted = (index / 6).isMultiple(of: 2)
+                        let muted = (index / 7).isMultiple(of: 2)
                         guard case let .applied(applied) = await backend.setMasterMuted(muted), applied == muted else {
                             throw CheckFailure(message: "Concurrent master mute was rejected or returned another request's state.")
+                        }
+                    case 4:
+                        guard case let .updated(readings) = await backend.signalLevels(),
+                              readings.tracks.count == 1 && readings.tracks[0].id == 0 else {
+                            throw CheckFailure(message: "Concurrent signal inspection was rejected or lost its track.")
                         }
                     default:
                         let target: VolumeTarget = index % 2 == 0 ? .track(0) : .master

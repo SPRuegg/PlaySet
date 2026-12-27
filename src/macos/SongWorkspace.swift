@@ -37,6 +37,10 @@ final class SongWorkspace {
     private var isPicking = false
     private var isControlling = false
     private(set) var playback = PlaybackState()
+    private(set) var signalReadings: SignalReadings?
+    private(set) var outputClipping = false
+    @ObservationIgnored private var lastClippedSamples: UInt64 = 0
+    @ObservationIgnored private var clippingUntil: ContinuousClock.Instant?
     @ObservationIgnored private var playbackMonitor: Task<Void, Never>?
     var selection: LiveSetChoice?
     var alert: SongOpenAlert?
@@ -171,15 +175,46 @@ final class SongWorkspace {
 
     private func monitorPlayback() {
         guard let backend, song != nil, playback.status == .playing else { return }
+        let generation = songGeneration
         playbackMonitor = Task { [weak self] in
             while !Task.isCancelled {
-                let result = await backend.playback(.inspect)
-                guard !Task.isCancelled else { return }
-                guard self?.receivePlayback(result) == true else { return }
-                guard case let .updated(state) = result, state.status == .playing else { return }
-                do { try await Task.sleep(for: .milliseconds(100)) }
+                let result = await backend.signalLevels()
+                guard !Task.isCancelled, self?.songGeneration == generation else { return }
+                guard self?.receiveSignals(result) == true else { return }
+                guard case let .updated(readings) = result, readings.playback.status == .playing else { return }
+                do { try await Task.sleep(for: .milliseconds(50)) }
                 catch { return }
             }
+        }
+    }
+
+    private func clearSignalDisplay() {
+        signalReadings = nil
+        outputClipping = false
+        clippingUntil = nil
+    }
+
+    @discardableResult
+    private func receiveSignals(_ result: SignalResult) -> Bool {
+        switch result {
+        case let .updated(readings):
+            playback = readings.playback
+            if playback.status == .playing {
+                signalReadings = readings
+                let now = ContinuousClock.now
+                if readings.totalClippedSamples > lastClippedSamples {
+                    clippingUntil = now.advanced(by: .seconds(1))
+                }
+                outputClipping = clippingUntil.map { $0 > now } ?? false
+            } else {
+                clearSignalDisplay()
+            }
+            lastClippedSamples = readings.totalClippedSamples
+            return true
+        case let .failed(message):
+            clearSignalDisplay()
+            alert = SongOpenAlert(title: "Couldn’t Read Signal Levels", message: message)
+            return false
         }
     }
 
@@ -190,6 +225,7 @@ final class SongWorkspace {
             playback = state
             return true
         case let .failed(message):
+            clearSignalDisplay()
             alert = SongOpenAlert(title: "Playback Failed", message: message)
             return false
         }
@@ -198,6 +234,7 @@ final class SongWorkspace {
     private func control(_ command: PlaybackCommand) {
         guard let backend else { return }
         isControlling = true
+        clearSignalDisplay()
         let previous = suspendMonitoring()
         let pendingVolumes = volumeWriter
         let pendingMixer = mixerWriter
@@ -208,9 +245,14 @@ final class SongWorkspace {
             await pendingMixer?.value
             await pendingMasterMute?.value
             let result = await backend.playback(command)
+            let signals: SignalResult?
+            if case .updated = result { signals = await backend.signalLevels() }
+            else { signals = nil }
             guard let self else { return }
             self.isControlling = false
-            if self.receivePlayback(result) { self.monitorPlayback() }
+            if self.receivePlayback(result), let signals, self.receiveSignals(signals) {
+                self.monitorPlayback()
+            }
         }
     }
 
@@ -257,6 +299,7 @@ final class SongWorkspace {
             return
         }
         isLoading = true
+        clearSignalDisplay()
         let previous = suspendMonitoring()
         let pendingVolumes = volumeWriter
         let pendingMixer = mixerWriter
@@ -272,6 +315,8 @@ final class SongWorkspace {
             switch result {
             case let .loaded(song, warnings):
                 self.song = song
+                self.lastClippedSamples = 0
+                self.clearSignalDisplay()
                 self.trackMixerStates = song.tracks.map {
                     TrackMixerState(id: $0.id, muted: $0.muted, solo: $0.solo)
                 }

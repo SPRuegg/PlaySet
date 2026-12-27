@@ -16,7 +16,7 @@ Here, index `0` selects the left channel; index `1` selects the right. Track ent
 
 Each full reading covers 50 ms of source audio. Pre-fader measurements come before volume, mute, and solo, so you can still see a track's source signal when its fader is at zero. Post-fader measurements describe its contribution after those controls. The combined output is measured after master controls and before limiting.
 
-Peak and RMS are linear amplitudes. Output values can exceed `1` when clipping occurs. `readings.clipped_samples` counts individual channel samples beyond the output range in that window, rather than a lifetime total. The existing playback report keeps its accumulated clipping count separately. See [SignalReadings](../metering/SignalReadings.md).
+Peak and RMS are linear amplitudes. Output values can exceed `1` when clipping occurs. `readings.clipped_samples` counts individual channel samples beyond the output range in that window, rather than a lifetime total. Call `transport.clipped_samples()` to read the accumulated count separately. See [SignalReadings](../metering/SignalReadings.md).
 
 The snapshot's `first_frame` and exclusive `end_frame` identify the rendered source portion. These positions describe audio supplied for output; device buffering can delay when you hear it.
 
@@ -31,3 +31,5 @@ Seeking or resuming starts a new generation, so an earlier position's readings c
 Keep this method on the same control thread as your other transport calls. It tries once to read the latest complete publication. If a publication overlaps that attempt, it retains the last complete reading from the current generation. It returns silence if none is available yet.
 
 Your polling rate does not control measurement timing. You can poll when your interface needs a refresh, but a slower reader may miss an intermediate window or short peak. This method does not allocate memory or make the audio thread wait. Like `snapshot()`, it checks playback status and can report a saved background failure.
+
+If you need to notice clipping between refreshes, compare successive `clipped_samples()` totals. The counter keeps its history through pauses, stops, seeks, and replays, even when current signal readings return silence. A new transport starts at zero. Its count can include audio newer than the last completed measurement window, so do not treat it as part of that window's frame range.
