@@ -30,9 +30,13 @@ struct FingerprintedStems {
 [[nodiscard]] bool verify_stems(
     std::span<const std::filesystem::path> paths,
     const StemCollectionFingerprint &expected);
+
+enum class StemReference { click, guide };
+[[nodiscard]] std::optional<StemReference> stem_reference(
+    const std::filesystem::path &path);
 ```
 
-The implementation lives in `src/audio/fingerprinting/stem_collection.cpp`. Both functions belong to `PlaySet::Audio` and use their own readers. You can call them without creating a transport or changing a reader already in use.
+The implementation lives in `src/audio/fingerprinting/stem_collection.cpp` and belongs to `PlaySet::Audio`. Fingerprinting uses its own readers, while reference classification only examines the filename. You can call these functions without creating a transport or changing a reader already in use.
 
 | Field or declaration | What you can do |
 | --- | --- |
@@ -47,6 +51,7 @@ The implementation lives in `src/audio/fingerprinting/stem_collection.cpp`. Both
 | `FingerprintedStems::stems` | Read the included sources and individual fingerprints in the order you supplied them. |
 | `fingerprint_stems(paths)` | Calculate a complete collection result. |
 | `verify_stems(paths, expected)` | Calculate the current fingerprint and return whether it matches the expected one. |
+| `stem_reference(path)` | Identify a Click or Guide filename using the same exclusion rules, without opening the file. |
 
 ## Calculating and comparing
 
@@ -77,6 +82,8 @@ Version `1` excludes these filename stems:
 - Guide, MD Cues, MD Custom, and MD My Voice.
 
 The check ignores ASCII letter case and whitespace, then removes trailing digits. For example, `CLICK TRACK 42.wav`, `Guide01.m4a`, and `MD My Voice 5.wav` are excluded. Names such as `Guided Guitar` and `Click Claps` stay included because they do not match a whole reference name after that normalization.
+
+You can use `stem_reference()` to apply those rules without calculating a fingerprint or accessing a source file. It returns `StemReference::click` for the Click family, `StemReference::guide` for the Guide family, and `std::nullopt` for other names. This classification does not change version `1`'s existing exclusions or digest calculation.
 
 Only the final filename without its extension is checked. Folder names do not influence exclusion. Renaming a musical stem to a reference name changes which sources are included; other renames leave identity unchanged.
 

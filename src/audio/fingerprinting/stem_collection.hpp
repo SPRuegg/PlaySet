@@ -3,6 +3,7 @@
 #include "stem_fingerprint.hpp"
 
 #include <cstddef>
+#include <optional>
 #include <span>
 #include <vector>
 
@@ -10,6 +11,11 @@ namespace playset {
 
 inline constexpr std::uint32_t stem_collection_fingerprint_version = 1;
 inline constexpr std::size_t maximum_fingerprint_stems = 256;
+
+enum class StemReference { click, guide };
+
+// Classifies reference filenames using the collection's existing exclusion rules.
+[[nodiscard]] std::optional<StemReference> stem_reference(const std::filesystem::path &path);
 
 struct StemCollectionFingerprint {
   std::uint32_t version = stem_collection_fingerprint_version;

@@ -12,6 +12,7 @@ add_library(playset_songs STATIC
   song_configuration.cpp
   song_configuration_reader.cpp
   song_configuration_validation.cpp
+  song_configuration_relink.cpp
   song_file.cpp
   macos/atomic_song_file.cpp
 )

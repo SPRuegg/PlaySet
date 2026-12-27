@@ -11,8 +11,7 @@
 #include <string_view>
 
 namespace playset {
-namespace {
-bool is_reference(const std::filesystem::path &path) {
+std::optional<StemReference> stem_reference(const std::filesystem::path &path) {
   std::string name;
   for (const unsigned char character : path.stem().string()) {
     if (character == ' ' || (character >= '\t' && character <= '\r')) continue;
@@ -20,10 +19,11 @@ bool is_reference(const std::filesystem::path &path) {
         ? character + ('a' - 'A') : character));
   }
   while (!name.empty() && name.back() >= '0' && name.back() <= '9') name.pop_back();
-  constexpr std::array<std::string_view, 7> references{
-      "click", "clicktrack", "clickgroup", "guide", "mdcues", "mdcustom", "mdmyvoice"};
-  return std::find(references.begin(), references.end(), name) != references.end();
-}
+  constexpr std::array<std::string_view, 3> clicks{"click", "clicktrack", "clickgroup"};
+  constexpr std::array<std::string_view, 4> guides{"guide", "mdcues", "mdcustom", "mdmyvoice"};
+  if (std::find(clicks.begin(), clicks.end(), name) != clicks.end()) return StemReference::click;
+  if (std::find(guides.begin(), guides.end(), name) != guides.end()) return StemReference::guide;
+  return std::nullopt;
 }
 
 std::string StemCollectionFingerprint::hex_digest() const {
@@ -36,7 +36,7 @@ FingerprintedStems fingerprint_stems(std::span<const std::filesystem::path> path
   std::vector<detail::FingerprintSourceVersion> versions;
   std::set<std::filesystem::path> unique_paths;
   for (const auto &path : paths) {
-    if (is_reference(path)) continue;
+    if (stem_reference(path)) continue;
     detail::FingerprintSource source(path);
     if (!unique_paths.insert(source.path()).second)
       throw std::invalid_argument("Fingerprint source paths must be distinct.");
