@@ -9,7 +9,7 @@ struct TrackMixerButtons: View {
     let onHoverStateChange: (Bool) -> Void
 
     var body: some View {
-        HStack(spacing: 8) {
+        HStack(spacing: 16) {
             Button {
                 onSolo(NSEvent.modifierFlags.contains(.command))
             } label: {

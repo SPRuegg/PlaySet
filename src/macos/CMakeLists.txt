@@ -115,6 +115,7 @@ set(PLAYSET_MACOS_SOURCES
   "${CMAKE_CURRENT_SOURCE_DIR}/mixer/MixerButtonStyle.swift"
   "${CMAKE_CURRENT_SOURCE_DIR}/mixer/Fader.swift"
   "${CMAKE_CURRENT_SOURCE_DIR}/mixer/FaderScale.swift"
+  "${CMAKE_CURRENT_SOURCE_DIR}/mixer/SignalMeter.swift"
 )
 
 set(PLAYSET_SWIFTC_FLAGS

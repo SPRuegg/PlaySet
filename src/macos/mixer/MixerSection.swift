@@ -42,10 +42,11 @@ struct MixerSection: View {
                                         onHoverStateChange: { isHoveringTrackControls = $0 })
                                         .disabled(!workspace.canAdjustTrackMixer)
                                         .frame(height: 30)
-                                        .offset(y: 9)
+                                        .offset(x: -19, y: 9)
 
                                     Fader(name: name,
                                           level: volumeBinding(.track(id), generation: generation),
+                                          meters: TrackSignalMeter(workspace: workspace, trackID: id, name: name),
                                           focus: $focusedFader, focusIndex: index,
                                           onDragStateChange: { isAdjustingFader = $0 },
                                           onHoverStateChange: { setHoveredFader(index, hovered: $0) })
@@ -54,6 +55,7 @@ struct MixerSection: View {
                                 .id(index)
                             }
                         }
+                        .padding(.horizontal, 12)
                         .frame(height: stripHeight)
                         .contentShape(Rectangle())
                         .gesture(panGesture, including: canScroll ? .all : .subviews)
@@ -85,11 +87,13 @@ struct MixerSection: View {
                         .frame(width: 112, height: 30)
                         .offset(y: 9)
                         Fader(name: "Master", level: volumeBinding(.master, generation: generation),
+                              meters: MasterSignalMeter(workspace: workspace),
                               focus: $focusedFader, focusIndex: trackCount,
                               onDragStateChange: { isAdjustingFader = $0 },
                               onHoverStateChange: { setHoveredFader(trackCount, hovered: $0) })
                             .disabled(!isEnabled)
                     }
+                        .padding(.horizontal, 12)
                         .frame(height: stripHeight)
                 }
                 .onContinuousHover { phase in
