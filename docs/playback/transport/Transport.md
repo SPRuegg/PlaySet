@@ -32,6 +32,7 @@ public:
   [[nodiscard]] std::span<const StemInfo> stems() const noexcept;
   [[nodiscard]] TransportSnapshot snapshot();
   [[nodiscard]] SignalSnapshot signal_levels();
+  [[nodiscard]] std::uint64_t clipped_samples() const noexcept;
   // Private song, buffering, output, and state fields omitted here.
 };
 ```
@@ -58,6 +59,7 @@ Implemented in `src/playback/transport/transport.cpp`.
 | `stems()` | Gives you read-only source information in loaded track order. |
 | `snapshot()` | Returns the current status, position, duration, and requested master settings. |
 | `signal_levels()` | Returns current track and output readings, or silence when playback is inactive. |
+| `clipped_samples()` | Returns the running count of clipped output samples for this transport. |
 
 ### Creating a transport
 
@@ -104,6 +106,10 @@ Use `stems()` when you need the source paths and audio attributes behind those t
 ### Reading signal levels
 
 Call `signal_levels()` on your control thread to get the latest complete 50 ms measurement window. You receive pre-fader and post-fader levels for every track, plus the combined output after master controls. Pause, Stop, and playback ending return zero levels immediately. Seeking and resuming discard readings from the previous playback run. See [Signal levels](SignalLevels.md) for the fields and an example.
+
+Use `clipped_samples()` when you need to notice clipping between signal refreshes. It reads the existing playback counter without waiting for audio. The count belongs to this transport's lifetime: Pause, Stop, Seek, and replay keep it, while a newly loaded transport starts at zero. Left and right samples count separately, and amplitudes exactly at `-1` or `1` do not count as clipped.
+
+This running count is separate from the clipping count in one measurement window. It can include samples rendered after the latest completed window. Keep your previous total and compare it with the next one when you want to detect new clipping; a nonzero total alone does not mean the current signal is clipping.
 
 ### Master volume and mute
 

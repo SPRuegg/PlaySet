@@ -12,6 +12,7 @@ add_library(playset_songs STATIC
   song_configuration.cpp
   song_configuration_reader.cpp
   song_configuration_validation.cpp
+  song_configuration_relink.cpp
   song_file.cpp
   macos/atomic_song_file.cpp
 )
@@ -27,7 +28,9 @@ target_link_libraries(playset_song_capture PUBLIC PlaySet::Songs PRIVATE PlaySet
 set_target_properties(playset_song_capture PROPERTIES CXX_EXTENSIONS OFF)
 target_compile_options(playset_song_capture PRIVATE -Wall -Wextra -Wpedantic)
 
-add_library(playset_song_playback STATIC song_configuration_playback.cpp)
+add_library(playset_song_playback STATIC
+  song_configuration_playback.cpp
+  song_configuration_relink_playback.cpp)
 add_library(PlaySet::SongPlayback ALIAS playset_song_playback)
 target_link_libraries(playset_song_playback PUBLIC PlaySet::Songs PlaySet::Playback)
 set_target_properties(playset_song_playback PROPERTIES CXX_EXTENSIONS OFF)

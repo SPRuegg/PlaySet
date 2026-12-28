@@ -40,7 +40,7 @@ This value is stored when the song is prepared. It is not a function that recalc
 
 `std::vector<StemReader>` holds the readers together in an ordered collection. Each reader owns its decoder and reads its file in small chunks, so `PreparedSong` does not contain the entire song's decoded audio in memory.
 
-`prepare_stems()` returns the readers in sorted file-path order. [Restoring a saved configuration](../../songs/SongConfigurationPlayback.md) puts them in that configuration's track order instead. Each reader's `info()` provides the information for its source file.
+When you pass a folder to `prepare_stems()`, it returns readers in sorted file-path order. You can also pass a span of file paths to open only those stems, in the order you supply. Both forms require between 1 and 256 WAV or M4A stems sharing one format and sample rate. [Restoring a saved configuration](../../songs/SongConfigurationPlayback.md) puts them in that configuration's track order instead. Each reader's `info()` provides the information for its source file.
 
 Because readers cannot be copied, the prepared song cannot be copied either. It can be moved to transfer ownership of its readers. When those readers are destroyed, their decoder and file resources are released automatically.
 

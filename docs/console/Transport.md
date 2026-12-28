@@ -12,9 +12,13 @@ After building the app, run:
 
 Replace the path with your stem folder, or pass a saved `.plsong` file to restore its configuration. See [Song loading](SongLoading.md) for examples. The song loads stopped, so you can adjust its settings before calling `play`. Audio uses your default output device when playback starts.
 
+You can also pass an `.als` file or project folder to import its referenced stems and timing. Project folders can supply artwork too. See [Ableton importing](AbletonImport.md) for selecting a set and inspecting the imported information.
+
 If you only want to check the stems without starting a transport, use `--inspect` with the same folder. To calculate their fingerprints, use [--fingerprint](Fingerprinting.md). Running the app without arguments prints `Hello PlaySet!` and exits.
 
 Enter `help` whenever you want to see the available commands. Enter one command per line; blank lines are ignored.
+
+If the saved song’s source folder has moved, start with `--relink <song.plsong> <replacement-folder>`. See [Song relinking](SongRelinking.md) for matching renamed stems and saving their new locations.
 
 ## Commands
 
@@ -34,7 +38,12 @@ Enter `help` whenever you want to see the available commands. Enter one command 
 | `stop` | Silence playback and return to the beginning. |
 | `seek <seconds>` | Move to a position without changing whether playback should be audible. |
 | `status` | See the current status, position, duration, and requested master settings. |
+| `relink <song.plsong> <replacement-folder>` | Verify replacement stems and restore the saved settings, stopped at the beginning. |
 | `open <path>` | Open a saved song configuration, stopped at the beginning. |
+| `import <path> [set-file]` | Import a Live Set or project folder, stopped at the beginning. Supply a filename when the folder contains several sets. |
+| `artwork` | Inspect the imported cover's dimensions and PNG byte count. |
+| `timing` | Inspect the imported tempo and time signatures. |
+| `sections` | Inspect the derived song sections and their boundaries. |
 | `save-as <path>` | Save the current song configuration and use that destination for later saves. |
 | `save` | Update the last successfully chosen destination. |
 | `help` | Show the command list again. |
@@ -52,7 +61,7 @@ Start with `tracks`. For example, you might see:
 2: Piano volume=1 mute=off solo=off
 ```
 
-Use those IDs in later commands. They start at `0` and stay the same through pauses, stops, seeks, and replay. Filenames determine track names. Folder imports use filename order, while saved configurations use their stored track order. Check the listing instead of assuming which ID belongs to an instrument.
+Use those IDs in later commands. They start at `0` and stay the same through pauses, stops, seeks, and replay. Filenames determine track names. Folder imports use filename order, saved configurations use their stored track order, and Live Set imports follow arrangement audio-track order. Check the listing instead of assuming which ID belongs to an instrument.
 
 The flags describe your requested settings. A live change may still be smoothing toward its target. A track with both mute and solo enabled remains silent once that mute has settled.
 
@@ -146,11 +155,11 @@ Enter `master-mute off` to unmute using `0.25`. These commands leave individual 
 
 Live master changes are smoothed. If you change the settings while paused, playback uses them immediately when you resume. Pause, Stop, Seek, and replay keep your master settings.
 
-The status line shows your requested settings, rather than the current signal level or progress through a fade. It appears after each successful command except `help`, `quit`, `open`, `save`, and `save-as`. Open and Save commands print the file path instead.
+The status line shows your requested settings, rather than the current signal level or progress through a fade. It appears after each successful command except `help`, `quit`, `open`, `import`, `relink`, `artwork`, `timing`, `sections`, `save`, and `save-as`. Open, Import, Relink, and Save commands print the file path instead. Timing prints the tempo and meter maps, while Sections prints section boundaries; see [Ableton importing](AbletonImport.md) for examples.
 
 ### Saving your settings
 
-For a folder import, use `save-as "Example Song.plsong"` for the first save, then `save` to update it after editing your settings. After opening a `.plsong`, `save` updates that file directly. Paths containing spaces need double quotes. See [Song saving](SongSaving.md) for examples, source checks, and what happens after a failed save.
+For a plain stem-folder import, use `save-as "Example Song.plsong"` for the first save, then `save` to update it after editing your settings. After opening a `.plsong`, `save` updates that file directly. Paths containing spaces need double quotes. See [Song saving](SongSaving.md) for examples, source checks, and what happens after a failed save.
 
 ## Invalid input
 
@@ -164,6 +173,8 @@ Track and master volumes must be finite and between `0` and `1`, and seek positi
 
 The console tests send commands through standard input and check the displayed track settings, transport state, and errors. Direct module tests check meter formatting against known rendered samples, clipping before limiting, pre-fader activity while tracks are silenced, and zero readings while inactive. They also check that errors use their own output stream, commands continue after a rejected request, and quitting leaves later input unread. Both use silent output, so you can run them without opening an audio device.
 
+`test/song_relink_console_test.py` checks moved and renamed sources, duplicate assignments, failed replacements, and explicit Save and Save As followed by reopening.
+
 `test/song_load_console_test.py` checks opening configurations, preserving IDs through edit/save/reload, and retaining the current song and destination after errors.
 
 `test/song_save_console_test.py` also checks saved JSON, repeated saves and IDs, quoted paths, failed destination changes, and source mismatches. Its playback-state checks use the same silent output.
@@ -175,20 +186,26 @@ Declared in `src/console/transport_console.hpp` and implemented in `src/console/
 ```cpp
 void run_transport_console(std::unique_ptr<Transport> &transport,
                            std::istream &commands, std::ostream &output, std::ostream &errors);
+void run_relink_console(const std::filesystem::path &file,
+                        const std::filesystem::path &replacement_folder,
+                        std::istream &commands, std::ostream &output, std::ostream &errors);
 void run_transport_console(const std::filesystem::path &source,
-                           std::istream &commands, std::ostream &output, std::ostream &errors);
+                           std::istream &commands, std::ostream &output, std::ostream &errors,
+                           const std::optional<std::filesystem::path> &selected_set = std::nullopt);
 ```
 
-You can supply an owned transport through its `std::unique_ptr`, or pass a source folder or `.plsong` path and let the console prepare it. Both overloads use the streams you pass for commands, normal output, and errors:
+You can supply an owned transport through its `std::unique_ptr`, or pass a source folder, `.plsong`, or `.als` path and let the console prepare it. Both overloads use the streams you pass for commands, normal output, and errors:
 
 ```cpp
 playset::run_transport_console(source, std::cin, std::cout, std::cerr);
 ```
 
+For a project folder containing several sets, pass the chosen filename as the final argument. Without a choice, startup reports the candidate paths and throws. A selection is only accepted when the source is a project folder.
+
 You can supply string streams instead when you want to send a prepared sequence of commands and inspect the replies in a test. The console uses those streams; it does not read from or write to the terminal directly.
 
-The function prints help, reads one command at a time, and returns when you enter `quit` or reach the end of the input. A rejected command writes an error and lets you continue. `help` prints the command list, Open and Save commands print their file paths, and other successful commands report the current transport status.
+The function prints help, reads one command at a time, and returns when you enter `quit` or reach the end of the input. A rejected command writes an error and lets you continue. `help` prints the command list, Open, Relink, and Save commands print their file paths, and other successful commands report the current transport status.
 
-When you supply a transport pointer, a successful Open replaces that pointer with the newly loaded transport. A failed Open leaves it unchanged. Returning from this overload does not reset settings or stop playback. The pointer must initially hold a loaded transport; keep it and your streams alive throughout the call, and use the transport's control thread. The path overload owns its transport and releases it when the console returns. Its startup failures throw to the caller.
+When you supply a transport pointer, a successful Open, Import, or Relink replaces that pointer with the newly loaded transport. A failed request leaves it unchanged. Returning from this overload does not reset settings or stop playback. The pointer must initially hold a loaded transport; keep it and your streams alive throughout the call, and use the transport's control thread. `run_relink_console()` starts with verified replacement sources and remembers the supplied saved file as its save destination. Both path-based entry points own their transport and release it when the console returns. Startup failures throw to the caller before entering the command loop. Imported timing and artwork belong to that console invocation; use the import API directly when another caller needs to retain it.
 
 `main.cpp` handles startup arguments and chooses the console or inspection commands. The console handles command parsing and display; playback handles audio, track settings, and smoothing. The songs module handles configuration capture, reading, verification, restoration, and saving. The console keeps its capture object and destination for the current song during one invocation, then releases them when it returns. Playback and the song file APIs can also be used without the console.

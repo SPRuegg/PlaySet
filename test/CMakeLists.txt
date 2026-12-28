@@ -7,6 +7,7 @@ add_test(
 set_tests_properties(playset.startup PROPERTIES TIMEOUT 10)
 
 find_package(Python3 REQUIRED COMPONENTS Interpreter)
+add_subdirectory(importing)
 add_executable(song_reader_test song_reader_test.cpp)
 target_link_libraries(song_reader_test PRIVATE PlaySet::Songs nlohmann_json::nlohmann_json)
 set_target_properties(song_reader_test PROPERTIES CXX_EXTENSIONS OFF)
@@ -83,18 +84,41 @@ add_custom_command(
 )
 add_custom_target(playset_test_fixtures DEPENDS "${M4A_FIXTURE}" "${ALAC_FIXTURE}")
 
+add_executable(song_relink_test song_relink_test.cpp)
+target_link_libraries(song_relink_test PRIVATE PlaySet::Songs)
+set_target_properties(song_relink_test PROPERTIES CXX_EXTENSIONS OFF)
+target_compile_options(song_relink_test PRIVATE -Wall -Wextra -Wpedantic)
+add_dependencies(song_relink_test playset_test_fixtures)
+foreach(case IN ITEMS moved renamed duplicates references mismatches)
+  add_test(NAME songs.relink_${case} COMMAND song_relink_test "${case}" "${CMAKE_CURRENT_BINARY_DIR}/fixtures")
+  set_tests_properties(songs.relink_${case} PROPERTIES TIMEOUT 15)
+endforeach()
+add_test(NAME songs.relink_aac COMMAND song_relink_test compressed "${M4A_FIXTURE}")
+add_test(NAME songs.relink_alac COMMAND song_relink_test compressed "${ALAC_FIXTURE}")
+set_tests_properties(songs.relink_aac songs.relink_alac PROPERTIES TIMEOUT 15)
+
+add_executable(song_relink_source_change_test song_relink_source_change_test.cpp)
+target_link_libraries(song_relink_source_change_test PRIVATE PlaySet::Songs)
+set_target_properties(song_relink_source_change_test PROPERTIES CXX_EXTENSIONS OFF)
+target_compile_options(song_relink_source_change_test PRIVATE -Wall -Wextra -Wpedantic)
+add_test(NAME songs.relink_source_change COMMAND song_relink_source_change_test)
+set_tests_properties(songs.relink_source_change PROPERTIES TIMEOUT 15)
+
 add_executable(song_playback_test song_playback_test.cpp)
 add_dependencies(song_playback_test playset_test_fixtures)
 target_link_libraries(song_playback_test PRIVATE PlaySet::SongPlayback PlaySet::SongCapture)
 set_target_properties(song_playback_test PROPERTIES CXX_EXTENSIONS OFF)
 target_compile_options(song_playback_test PRIVATE -Wall -Wextra -Wpedantic)
-foreach(case IN ITEMS settings verification failures)
+foreach(case IN ITEMS settings verification failures relink_settings relink_failures relink_duplicates)
   add_test(NAME songs.playback_${case} COMMAND song_playback_test "${case}")
   set_tests_properties(songs.playback_${case} PROPERTIES TIMEOUT 15)
 endforeach()
 add_test(NAME songs.playback_aac COMMAND song_playback_test compressed "${M4A_FIXTURE}")
 add_test(NAME songs.playback_alac COMMAND song_playback_test compressed "${ALAC_FIXTURE}")
 set_tests_properties(songs.playback_aac songs.playback_alac PROPERTIES TIMEOUT 15)
+add_test(NAME songs.playback_relink_aac COMMAND song_playback_test relink_compressed "${M4A_FIXTURE}")
+add_test(NAME songs.playback_relink_alac COMMAND song_playback_test relink_compressed "${ALAC_FIXTURE}")
+set_tests_properties(songs.playback_relink_aac songs.playback_relink_alac PROPERTIES TIMEOUT 15)
 
 add_executable(song_source_change_test song_source_change_test.cpp)
 target_link_libraries(song_source_change_test PRIVATE PlaySet::SongPlayback)
@@ -207,7 +231,11 @@ add_executable(transport_console_driver "${PROJECT_SOURCE_DIR}/main.cpp" console
 target_link_libraries(transport_console_driver PRIVATE PlaySet::Console)
 set_target_properties(transport_console_driver PROPERTIES CXX_EXTENSIONS OFF)
 target_compile_options(transport_console_driver PRIVATE -Wall -Wextra -Wpedantic)
-add_dependencies(transport_console_driver fingerprint_test_fixtures)
+add_dependencies(transport_console_driver fingerprint_test_fixtures playset_test_fixtures)
+add_test(NAME console.ableton_import COMMAND "${Python3_EXECUTABLE}"
+  "${CMAKE_CURRENT_SOURCE_DIR}/importing/ableton_console_test.py"
+  "$<TARGET_FILE:transport_console_driver>" "${CMAKE_CURRENT_BINARY_DIR}/fixtures")
+set_tests_properties(console.ableton_import PROPERTIES TIMEOUT 45)
 add_test(NAME console.fingerprints COMMAND "${Python3_EXECUTABLE}"
   "${CMAKE_CURRENT_SOURCE_DIR}/fingerprint_console_test.py"
   "$<TARGET_FILE:transport_console_driver>" "${FINGERPRINT_FIXTURES}")
@@ -221,6 +249,9 @@ set_tests_properties(console.song_saving PROPERTIES TIMEOUT 30)
 add_test(NAME console.song_loading COMMAND "${Python3_EXECUTABLE}"
   "${CMAKE_CURRENT_SOURCE_DIR}/song_load_console_test.py" "$<TARGET_FILE:transport_console_driver>")
 set_tests_properties(console.song_loading PROPERTIES TIMEOUT 30)
+add_test(NAME console.song_relinking COMMAND "${Python3_EXECUTABLE}"
+  "${CMAKE_CURRENT_SOURCE_DIR}/song_relink_console_test.py" "$<TARGET_FILE:transport_console_driver>")
+set_tests_properties(console.song_relinking PROPERTIES TIMEOUT 30)
 
 add_executable(transport_console_test transport_console_test.cpp console_audio_output.cpp)
 target_link_libraries(transport_console_test PRIVATE PlaySet::Console)
@@ -228,3 +259,7 @@ set_target_properties(transport_console_test PROPERTIES CXX_EXTENSIONS OFF)
 target_compile_options(transport_console_test PRIVATE -Wall -Wextra -Wpedantic)
 add_test(NAME console.transport COMMAND transport_console_test)
 set_tests_properties(console.transport PROPERTIES TIMEOUT 30)
+
+if(TARGET playset_native_backend)
+  add_subdirectory(macos)
+endif()

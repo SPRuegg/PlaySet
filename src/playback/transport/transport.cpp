@@ -91,6 +91,10 @@ SignalSnapshot Transport::signal_levels() {
   return silent;
 }
 
+std::uint64_t Transport::clipped_samples() const noexcept {
+  return playback_->report().clipped_samples;
+}
+
 void Transport::set_track_volume(TrackId id, double volume) {
   volumes_->set(id, volume);
 }

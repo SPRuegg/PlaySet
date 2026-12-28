@@ -43,16 +43,30 @@ PreparedSong prepare_stems(const std::filesystem::path &folder) {
                              folder.string());
   std::sort(files.begin(), files.end());
 
+  return prepare_stems(std::span<const std::filesystem::path>(files));
+}
+
+PreparedSong prepare_stems(std::span<const std::filesystem::path> files) {
+  if (files.empty() || files.size() > maximum_stems)
+    throw std::invalid_argument("A song requires between 1 and 256 stems.");
+
   PreparedSong song{0.0, 0.0, {}};
   song.stems.reserve(files.size());
   for (const auto &file : files) {
+    auto extension = file.extension().string();
+    std::transform(extension.begin(), extension.end(), extension.begin(), [](unsigned char c) {
+      return static_cast<char>(c >= 'A' && c <= 'Z' ? c + ('a' - 'A') : c);
+    });
+    if (extension != ".wav" && extension != ".m4a")
+      throw std::invalid_argument("Choose WAV or M4A stems: " + file.string());
+    const auto expected_format = extension == ".wav" ? StemFormat::wav : StemFormat::m4a;
     auto reader = StemReader::open(file);
-    const auto expected_format =
-        song_extension == ".wav" ? StemFormat::wav : StemFormat::m4a;
     if (reader.info().format != expected_format) {
       throw std::runtime_error(
           "Stem contents do not match its file extension: " + file.string());
     }
+    if (!song.stems.empty() && reader.info().format != song.stems.front().info().format)
+      throw std::runtime_error("Use either WAV stems or M4A stems, not both in the same collection.");
     if (song.stems.empty())
       song.sample_rate = reader.info().sample_rate;
     if (reader.info().sample_rate != song.sample_rate) {

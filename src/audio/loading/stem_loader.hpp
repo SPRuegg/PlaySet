@@ -58,4 +58,7 @@ struct PreparedSong {
 // Prepares direct children only; all stems must share a format and sample rate.
 [[nodiscard]] PreparedSong prepare_stems(const std::filesystem::path &folder);
 
+// Prepares only these files, preserving their order, format, and sample rate.
+[[nodiscard]] PreparedSong prepare_stems(std::span<const std::filesystem::path> files);
+
 } // namespace playset
