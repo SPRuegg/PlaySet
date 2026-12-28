@@ -92,3 +92,5 @@ For playback edits, create a `SongConfigurationCapture` using the returned trans
 Before opening the replacement readers, the operation records every file's identity, size, and modification and change timestamps. It checks those records after fingerprinting and assignment, including the unhashed references. A file replaced or changed during the operation rejects the result. This is not a continuous check on files after the call returns.
 
 Call this function on a control or worker thread, outside the audio callback. It performs blocking file access and fingerprint calculations.
+
+For terminal usage, see [Song relinking](../console/SongRelinking.md). You can supply the saved file and replacement folder at startup or use `relink` in an existing console. Neither command writes the new locations until you save.

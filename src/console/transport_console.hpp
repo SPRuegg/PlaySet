@@ -14,4 +14,8 @@ void run_transport_console(const std::filesystem::path &source, std::istream &co
                            std::ostream &output, std::ostream &errors,
                            const std::optional<std::filesystem::path> &selected_set = std::nullopt);
 
+void run_relink_console(const std::filesystem::path &file,
+                        const std::filesystem::path &replacement_folder,
+                        std::istream &commands, std::ostream &output, std::ostream &errors);
+
 } // namespace playset

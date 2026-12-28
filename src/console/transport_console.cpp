@@ -5,6 +5,7 @@
 #include "playback/transport/transport.hpp"
 #include "songs/song_configuration_capture.hpp"
 #include "songs/song_configuration_playback.hpp"
+#include "songs/song_configuration_relink_playback.hpp"
 #include "songs/song_file.hpp"
 
 #include <charconv>
@@ -94,6 +95,7 @@ void run_commands(std::unique_ptr<Transport> &current, std::istream &commands,
       "  soli <track-id>... <on|off> (additive)\n"
       "  master-volume <0..1>\n"
       "  master-mute <on|off>\n"
+      "  relink <song.plsong> <replacement-folder> (verify replacement stems without saving)\n"
       "  open <path> (load a .plsong stopped; quote paths containing spaces)\n"
       "  import <path> [set-file] (import an .als or project folder stopped; quote paths containing spaces)\n"
       "  artwork (show imported cover dimensions and PNG byte count)\n"
@@ -108,6 +110,26 @@ void run_commands(std::unique_ptr<Transport> &current, std::istream &commands,
       std::string action, extra;
       input >> action;
       if (action.empty()) continue;
+      if (action == "relink") {
+        std::string path, folder;
+        if (!(input >> std::quoted(path) >> std::quoted(folder)) ||
+            path.empty() || folder.empty() || input >> extra)
+          throw std::invalid_argument(
+              "Use relink <song.plsong> <replacement-folder>; quote paths containing spaces.");
+        auto candidate_path = std::filesystem::absolute(path);
+        const auto song = read_song_configuration(candidate_path);
+        auto candidate = restore_relinked_song_configuration(song, folder);
+        auto candidate_capture = std::make_unique<SongConfigurationCapture>(
+            *candidate.transport, candidate.configuration);
+        capture = std::move(candidate_capture);
+        current = std::move(candidate.transport);
+        destination = std::move(candidate_path);
+        timing.reset();
+        artwork.reset();
+        output << "Relinked " << std::quoted(destination->string())
+               << " (stopped; locations are not saved).\n";
+        continue;
+      }
       if (action == "open" || action == "import") {
         std::string path;
         std::optional<std::filesystem::path> selected_set;
@@ -318,6 +340,19 @@ void run_transport_console(const std::filesystem::path &source, std::istream &co
     auto transport = std::make_unique<Transport>(std::move(prepared));
     run_commands(transport, commands, output, errors);
   }
+}
+
+void run_relink_console(const std::filesystem::path &file,
+                        const std::filesystem::path &replacement_folder,
+                        std::istream &commands, std::ostream &output, std::ostream &errors) {
+  const auto destination = std::filesystem::absolute(file);
+  const auto song = read_song_configuration(destination);
+  auto candidate = restore_relinked_song_configuration(song, replacement_folder);
+  auto capture = std::make_unique<SongConfigurationCapture>(
+      *candidate.transport, candidate.configuration);
+  output << "Relinked " << std::quoted(destination.string())
+         << " (stopped; locations are not saved).\n";
+  run_commands(candidate.transport, commands, output, errors, std::move(capture), destination);
 }
 
 } // namespace playset

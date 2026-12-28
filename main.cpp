@@ -14,13 +14,21 @@ int main(int argc, char* argv[]) {
         return 0;
     }
     const auto command = std::string_view(argv[1]);
-    if ((argc != 3 && !(argc == 4 && command == "--transport")) ||
-        (command != "--inspect" && command != "--transport" && command != "--fingerprint")) {
+    const bool valid_arguments =
+        ((command == "--inspect" || command == "--fingerprint") && argc == 3) ||
+        (command == "--transport" && (argc == 3 || argc == 4)) ||
+        (command == "--relink" && argc == 4);
+    if (!valid_arguments) {
         std::cerr << "Usage: PlaySet --inspect|--fingerprint <stem-folder>\n"
-                     "       PlaySet --transport <stem-folder|project-folder|song.plsong|set.als> [set-file]\n";
+                     "       PlaySet --transport <stem-folder|project-folder|song.plsong|set.als> [set-file]\n"
+                     "       PlaySet --relink <song.plsong> <replacement-folder>\n";
         return 1;
     }
     try {
+        if (command == "--relink") {
+            playset::run_relink_console(argv[2], argv[3], std::cin, std::cout, std::cerr);
+            return 0;
+        }
         if (command == "--fingerprint") {
             playset::inspect_stem_fingerprints(argv[2], std::cout);
             return 0;

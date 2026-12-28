@@ -249,6 +249,9 @@ set_tests_properties(console.song_saving PROPERTIES TIMEOUT 30)
 add_test(NAME console.song_loading COMMAND "${Python3_EXECUTABLE}"
   "${CMAKE_CURRENT_SOURCE_DIR}/song_load_console_test.py" "$<TARGET_FILE:transport_console_driver>")
 set_tests_properties(console.song_loading PROPERTIES TIMEOUT 30)
+add_test(NAME console.song_relinking COMMAND "${Python3_EXECUTABLE}"
+  "${CMAKE_CURRENT_SOURCE_DIR}/song_relink_console_test.py" "$<TARGET_FILE:transport_console_driver>")
+set_tests_properties(console.song_relinking PROPERTIES TIMEOUT 30)
 
 add_executable(transport_console_test transport_console_test.cpp console_audio_output.cpp)
 target_link_libraries(transport_console_test PRIVATE PlaySet::Console)
