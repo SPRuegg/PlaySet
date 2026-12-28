@@ -1,4 +1,5 @@
 #include "song_configuration_relink.hpp"
+#include "song_configuration_relink_internal.hpp"
 
 #include "song_configuration_validation.hpp"
 #include "audio/loading/stem_loader.hpp"
@@ -9,6 +10,7 @@
 #include <span>
 #include <stdexcept>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace playset {
@@ -56,7 +58,8 @@ void match_group(const SongConfiguration &song, const std::vector<fs::path> &fil
 }
 }
 
-SongConfiguration relink_song_configuration(const SongConfiguration &song, const fs::path &replacement_folder) {
+detail::RelinkedSongSources detail::prepare_relinked_sources(
+    const SongConfiguration &song, const fs::path &replacement_folder) {
   detail::validate_song_configuration(song);
   const auto folder = fs::canonical(replacement_folder);
   const auto files = replacement_files(folder, song.tracks.size());
@@ -90,10 +93,13 @@ SongConfiguration relink_song_configuration(const SongConfiguration &song, const
       throw std::runtime_error("Replacement tracks must resolve to their own filenames directly inside the stem folder.");
     versions.push_back(source.version());
   }
-  const auto prepared = prepare_stems(std::span<const fs::path>(files));
-  for (std::size_t index = 0; index < files.size(); ++index)
+  auto prepared = prepare_stems(std::span<const fs::path>(files));
+  std::map<fs::path, std::size_t> readers;
+  for (std::size_t index = 0; index < files.size(); ++index) {
     if (prepared.stems[index].info().path != files[index])
       throw std::runtime_error("A replacement source resolved to a different file during preparation.");
+    readers.emplace(files[index].filename(), index);
+  }
   const auto actual = fingerprint_stems(files);
   if (actual.fingerprint != song.fingerprint)
     throw std::runtime_error("The replacement stems do not match the saved collection fingerprint.");
@@ -112,10 +118,25 @@ SongConfiguration relink_song_configuration(const SongConfiguration &song, const
 
   auto updated = song;
   updated.stem_folder = folder;
-  for (std::size_t index = 0; index < assigned.size(); ++index) updated.tracks[index].file = assigned[index];
+  std::vector<StemReader> ordered;
+  ordered.reserve(assigned.size());
+  for (std::size_t index = 0; index < assigned.size(); ++index) {
+    updated.tracks[index].file = assigned[index];
+    ordered.push_back(std::move(prepared.stems[readers.at(assigned[index])]));
+  }
+  prepared.stems = std::move(ordered);
   detail::validate_song_configuration(updated);
+  RelinkedSongSources result{std::move(updated), std::move(prepared), std::move(versions)};
+  result.verify_unchanged();
+  return result;
+}
+
+void detail::RelinkedSongSources::verify_unchanged() const {
   for (const auto &version : versions) version.verify_unchanged();
-  return updated;
+}
+
+SongConfiguration relink_song_configuration(const SongConfiguration &song, const fs::path &replacement_folder) {
+  return detail::prepare_relinked_sources(song, replacement_folder).configuration;
 }
 
 } // namespace playset

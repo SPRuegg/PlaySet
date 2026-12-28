@@ -1,6 +1,7 @@
 #include "song_configuration_playback.hpp"
 
 #include "song_configuration_validation.hpp"
+#include "song_mixer_restore.hpp"
 #include "audio/fingerprinting/macos/fingerprint_source.hpp"
 
 #include <map>
@@ -8,6 +9,19 @@
 #include <utility>
 
 namespace playset {
+
+void detail::restore_song_mixer(Transport &transport, const SongConfiguration &song) {
+  std::vector<TrackId> solos;
+  for (TrackId id = 0; id < song.tracks.size(); ++id) {
+    const auto &track = song.tracks[id];
+    transport.set_track_volume(id, track.volume);
+    transport.set_track_muted(id, track.muted);
+    if (track.solo) solos.push_back(id);
+  }
+  if (!solos.empty()) transport.set_tracks_soli(solos, true);
+  transport.set_master_volume(song.master.volume);
+  transport.set_master_muted(song.master.muted);
+}
 
 std::unique_ptr<Transport> restore_song_configuration(
     const SongConfiguration &song, Transport::OutputFactory output, VolumeSmoothing smoothing) {
@@ -55,16 +69,7 @@ std::unique_ptr<Transport> restore_song_configuration(
   }
 
   auto transport = std::make_unique<Transport>(std::move(prepared), std::move(output), smoothing);
-  std::vector<TrackId> solos;
-  for (TrackId id = 0; id < song.tracks.size(); ++id) {
-    const auto &track = song.tracks[id];
-    transport->set_track_volume(id, track.volume);
-    transport->set_track_muted(id, track.muted);
-    if (track.solo) solos.push_back(id);
-  }
-  if (!solos.empty()) transport->set_tracks_soli(solos, true);
-  transport->set_master_volume(song.master.volume);
-  transport->set_master_muted(song.master.muted);
+  detail::restore_song_mixer(*transport, song);
   for (const auto &version : versions) version.verify_unchanged();
   return transport;
 }

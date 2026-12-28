@@ -29,6 +29,8 @@ Reading checks the document first. Restoration then resolves `stemFolder` and op
 
 The normal source requirements still apply: use WAV or M4A throughout the folder, with matching sample rates and mono or stereo sources. Playback keeps the original sample rate and uses the longest stem's duration. It does not resample the sources to a fixed rate.
 
+If the source folder has moved or the files have been renamed, use [relinked restoration](SongConfigurationRelink.md#restoring-playback) to verify a replacement folder and receive updated source locations alongside stopped playback. Regular restoration keeps the saved filename assignments; it does not search for replacements on its own.
+
 A folder symlink is accepted after resolving it. Each track must resolve to its own saved filename directly inside that canonical folder. A file link that points elsewhere or gives an existing source a second name is rejected.
 
 ## Checking the audio
