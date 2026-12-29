@@ -1,4 +1,3 @@
-import AppKit
 import SwiftUI
 
 struct MixerSection: View {
@@ -103,16 +102,8 @@ struct MixerSection: View {
                     case .ended:
                         hoverLocation = nil
                     }
-                    updateCursor()
                 }
-                .onChange(of: isDragging) { _, _ in updateCursor() }
-                .onChange(of: isEnabled) { _, _ in updateCursor() }
-                .onChange(of: hoveredFader) { _, _ in updateCursor() }
-                .onChange(of: isHoveringTrackControls) { _, _ in updateCursor() }
-                .onChange(of: scrollMetrics) { _, _ in updateCursor() }
-                .onDisappear {
-                    if hoverLocation != nil || isDragging { NSCursor.arrow.set() }
-                }
+                .pointerStyle(pointerStyle)
                 .focusable()
                 .focused($isMixerFocused)
                 .focusEffectDisabled()
@@ -154,16 +145,16 @@ struct MixerSection: View {
         }
     }
 
-    private func updateCursor() {
+    private var pointerStyle: PointerStyle {
         if isDragging {
-            NSCursor.closedHand.set()
+            .grabActive
         } else if isHoveringTrackControls {
-            NSCursor.arrow.set()
+            .default
         } else if let location = hoverLocation,
                   (isEnabled && hoveredFader != nil) || (canScroll && location.x < scrollMetrics.viewportWidth) {
-            NSCursor.openHand.set()
+            .grabIdle
         } else {
-            NSCursor.arrow.set()
+            .default
         }
     }
 
