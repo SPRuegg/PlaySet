@@ -47,6 +47,16 @@ private func copiedSignalReadings() throws {
 struct SongBackendChecks {
     static func main() async throws {
         try copiedSignalReadings()
+        let sourceFailure = "Saved stems unavailable".withCString { message in
+            var result = PSLoadResult()
+            result.status = PSLoadStatusRelinkRequired
+            result.error = message
+            return SongOpenResult(result)
+        }
+        guard case let .relinkRequired(message) = sourceFailure else {
+            throw CheckFailure(message: "A source failure lost its recovery status across the Swift bridge.")
+        }
+        try require(message == "Saved stems unavailable", "The source failure message was not copied.")
         guard CommandLine.arguments.count == 2, let backend = SongBackend() else {
             throw CheckFailure(message: "Choose a fixture folder and create a backend.")
         }

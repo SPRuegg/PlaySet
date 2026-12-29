@@ -11,6 +11,7 @@
 namespace {
 std::atomic<std::int64_t> clock_frames{0};
 std::atomic<bool> output_finished{false};
+std::atomic<bool> fail_output{false};
 std::atomic<std::size_t> requested_render_frames{0};
 
 class SilentOutput final : public playset::PlaybackOutput {
@@ -68,11 +69,13 @@ private:
 
 namespace playset {
 std::unique_ptr<PlaybackOutput> make_audio_output(BufferedPlayback &playback, double) {
+  if (fail_output.exchange(false)) throw std::runtime_error("Test output unavailable.");
   return std::make_unique<SilentOutput>(playback);
 }
 namespace test {
 void advance_native_output(std::int64_t frames) { clock_frames.fetch_add(frames); }
 void finish_native_output() { output_finished = true; }
+void fail_next_native_output() { fail_output = true; }
 void render_native_output(std::size_t frames) { requested_render_frames = frames; }
 }
 }

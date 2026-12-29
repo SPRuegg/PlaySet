@@ -14,7 +14,8 @@ typedef enum PSLoadStatus {
   PSLoadStatusLoaded,
   PSLoadStatusSelectionRequired,
   PSLoadStatusFailed,
-  PSLoadStatusEmpty
+  PSLoadStatusEmpty,
+  PSLoadStatusRelinkRequired
 } PSLoadStatus;
 
 typedef struct PSTrackInfo {

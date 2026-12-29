@@ -47,6 +47,7 @@ struct LoadedSong: Sendable {
 enum SongOpenResult: Sendable {
     case loaded(LoadedSong, warnings: [String])
     case selectionRequired([URL])
+    case relinkRequired(String)
     case failed(String)
 
     init(_ result: PSLoadResult) {
@@ -63,6 +64,8 @@ enum SongOpenResult: Sendable {
             let candidates = UnsafeBufferPointer(start: result.candidates, count: result.candidate_count)
                 .compactMap { $0.map { URL(fileURLWithPath: String(cString: $0)) } }
             self = .selectionRequired(candidates)
+        case PSLoadStatusRelinkRequired:
+            self = .relinkRequired(result.error.map { String(cString: $0) } ?? "The saved stems could not be verified.")
         default:
             self = .failed(result.error.map { String(cString: $0) } ?? "The song could not be opened.")
         }

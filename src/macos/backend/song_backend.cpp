@@ -398,7 +398,8 @@ struct PSBackend {
         try {
           reply.error = error.what();
           reply.result = {};
-          reply.result.status = PSLoadStatusFailed;
+          reply.result.status = dynamic_cast<const SongSourceError *>(&error)
+              ? PSLoadStatusRelinkRequired : PSLoadStatusFailed;
           reply.result.error = reply.error.c_str();
           result = &reply.result;
         } catch (...) {}

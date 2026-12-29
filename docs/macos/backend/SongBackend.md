@@ -28,9 +28,11 @@ The existing loaders enforce format, sample rate, channel, frame count, and trac
 
 Paths are copied before the function returns, so you can release your input strings afterward. The function returns `true` when it accepts the request. It returns `false` for invalid API arguments, an overlapping request, shutdown, or a failure to copy or enqueue the request. A rejected request does not invoke your callback.
 
-An accepted request invokes your completion callback exactly once on the worker. The result distinguishes a loaded song, a required selection, and a loading failure. Successful loads begin stopped at position zero, with no call to Play.
+An accepted request invokes your completion callback exactly once on the worker. The result distinguishes a loaded song, a required selection, a need to relink saved stems, and a loading failure. Successful loads begin stopped at position zero, with no call to Play.
 
 ## Relinking a saved song
+
+If a valid saved configuration cannot verify its stem folder or files, Open returns `PSLoadStatusRelinkRequired` with an explanation. In Swift, you receive `.relinkRequired`. You can ask for a replacement folder and retry using the same saved song file. Missing folders, renamed or missing files, invalid audio, and fingerprint mismatches use this result. An invalid song document or output setup failure remains an ordinary failure, since selecting another stem folder would not resolve it.
 
 Use `ps_backend_relink()` with a `.plsong` file and a replacement stem folder when the original folder has moved or is unavailable. You can make this request before loading any song, or use it to replace the one already loaded:
 

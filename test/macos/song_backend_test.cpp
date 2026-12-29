@@ -744,8 +744,26 @@ void configuration() {
   require(saved.status == PSLoadStatusLoaded && saved.stopped && saved.volumes.front() == 0.25 &&
       saved.muted.front() && saved.solo.front() && saved.master_volume == 0.375 && saved.master_muted,
       "Saved settings were not restored");
+  fail_next_native_output();
+  require(open(session.get(), {file}).status == PSLoadStatusFailed,
+      "An output failure incorrectly requested stem relinking");
+  const auto invalid = folder.path / "Invalid.plsong";
+  std::ofstream(invalid) << "invalid json";
+  require(open(session.get(), {invalid}).status == PSLoadStatusFailed,
+      "A malformed song incorrectly requested stem relinking");
+  write_pcm_wav(folder.path / "Bass.wav", 8000, 1, 16, 16000);
+  require(open(session.get(), {file}).status == PSLoadStatusRelinkRequired,
+      "Mismatched source fingerprints did not request relinking");
+  std::ofstream(folder.path / "Bass.wav", std::ios::trunc) << "invalid audio";
+  require(open(session.get(), {file}).status == PSLoadStatusRelinkRequired,
+      "Unreadable source audio did not request relinking");
   fs::remove(folder.path / "Bass.wav");
-  require(open(session.get(), {file}).status == PSLoadStatusFailed, "Missing saved stems were accepted");
+  require(open(session.get(), {file}).status == PSLoadStatusRelinkRequired, "Missing saved stems did not request relinking");
+  auto missing_folder = read_song_configuration(file);
+  missing_folder.stem_folder = folder.path / "Missing Folder";
+  save_song_configuration(file, missing_folder);
+  require(open(session.get(), {file}).status == PSLoadStatusRelinkRequired,
+      "A missing stem folder did not request relinking");
   require(inspect(session.get()).volumes == saved.volumes && fs::exists(file),
       "Failed restoration lost the current settings or source file");
 }
