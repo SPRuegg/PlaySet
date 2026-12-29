@@ -336,6 +336,26 @@ final class SongBackend: Sendable {
         return result
     }
 
+    func relink(_ file: URL, replacementFolder: URL) async -> SongOpenResult {
+        await requests.acquire()
+        let result: SongOpenResult = await withCheckedContinuation { continuation in
+            let context = Unmanaged.passRetained(OpenCompletion {
+                continuation.resume(returning: $0)
+            })
+            let accepted = file.path.withCString { file in
+                replacementFolder.path.withCString { folder in
+                    ps_backend_relink(native.value, file, folder, finishOpeningSong, context.toOpaque())
+                }
+            }
+            if !accepted {
+                context.release()
+                continuation.resume(returning: .failed("The relink request could not be started. Please try again."))
+            }
+        }
+        await requests.release()
+        return result
+    }
+
     func playback(_ command: PlaybackCommand) async -> PlaybackResult {
         await requests.acquire()
         let result: PlaybackResult = await withCheckedContinuation { continuation in
