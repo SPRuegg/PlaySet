@@ -24,7 +24,7 @@ struct SongOpeningView: View {
                 .padding(.horizontal, 24)
             }
             if workspace.isLoading {
-                ProgressView("Opening song…").controlSize(.small)
+                ProgressView(workspace.loadingMessage).controlSize(.small)
             }
         }
     }

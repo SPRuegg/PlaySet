@@ -6,6 +6,7 @@
 #include "songs/song_file.hpp"
 #include "playback/transport/transport.hpp"
 
+#include <algorithm>
 #include <chrono>
 #include <cmath>
 #include <fstream>
@@ -16,6 +17,7 @@
 #include <optional>
 #include <string>
 #include <thread>
+#include <utility>
 #include <vector>
 
 namespace {
@@ -101,6 +103,15 @@ Snapshot open(PSBackend *backend, const std::vector<fs::path> &paths, const fs::
   completion.release();
   return Completion::wait(std::move(future));
 }
+Snapshot relink(PSBackend *backend, const fs::path &file, const fs::path &replacement) {
+  auto completion = std::make_unique<Completion>();
+  auto future = completion->promise.get_future();
+  require(ps_backend_relink(backend, file.string().c_str(), replacement.string().c_str(),
+      Completion::receive, completion.get()), "Relink request was not accepted");
+  completion.release();
+  return Completion::wait(std::move(future));
+}
+
 Snapshot inspect(PSBackend *backend) {
   auto completion = std::make_unique<Completion>();
   auto future = completion->promise.get_future();
@@ -733,10 +744,131 @@ void configuration() {
   require(saved.status == PSLoadStatusLoaded && saved.stopped && saved.volumes.front() == 0.25 &&
       saved.muted.front() && saved.solo.front() && saved.master_volume == 0.375 && saved.master_muted,
       "Saved settings were not restored");
+  fail_next_native_output();
+  require(open(session.get(), {file}).status == PSLoadStatusFailed,
+      "An output failure incorrectly requested stem relinking");
+  const auto invalid = folder.path / "Invalid.plsong";
+  std::ofstream(invalid) << "invalid json";
+  require(open(session.get(), {invalid}).status == PSLoadStatusFailed,
+      "A malformed song incorrectly requested stem relinking");
+  write_pcm_wav(folder.path / "Bass.wav", 8000, 1, 16, 16000);
+  require(open(session.get(), {file}).status == PSLoadStatusRelinkRequired,
+      "Mismatched source fingerprints did not request relinking");
+  std::ofstream(folder.path / "Bass.wav", std::ios::trunc) << "invalid audio";
+  require(open(session.get(), {file}).status == PSLoadStatusRelinkRequired,
+      "Unreadable source audio did not request relinking");
   fs::remove(folder.path / "Bass.wav");
-  require(open(session.get(), {file}).status == PSLoadStatusFailed, "Missing saved stems were accepted");
+  require(open(session.get(), {file}).status == PSLoadStatusRelinkRequired, "Missing saved stems did not request relinking");
+  auto missing_folder = read_song_configuration(file);
+  missing_folder.stem_folder = folder.path / "Missing Folder";
+  save_song_configuration(file, missing_folder);
+  require(open(session.get(), {file}).status == PSLoadStatusRelinkRequired,
+      "A missing stem folder did not request relinking");
   require(inspect(session.get()).volumes == saved.volumes && fs::exists(file),
       "Failed restoration lost the current settings or source file");
+}
+
+struct RelinkFixture {
+  TempFolder root;
+  fs::path original = root.path / "Original";
+  fs::path replacement = root.path / "Replacement stems Ω";
+  fs::path file = root.path / "Saved Song.plsong";
+  SongConfiguration saved;
+
+  RelinkFixture() {
+    fs::create_directory(original);
+    write_pcm_wav(original / "Bass.wav", 8000, 1, 16, 80000);
+    write_pcm_wav(original / "Piano.wav", 8000, 2, 16, 80000);
+    write_pcm_wav(original / "Guide.wav", 8000, 1, 16, 80000);
+    Transport transport(prepare_stems(original));
+    transport.set_track_volume(0, 0.25);
+    transport.set_track_muted(0, true);
+    transport.set_track_solo(0, true);
+    transport.set_tracks_soli(std::vector<TrackId>{2}, true);
+    transport.set_master_volume(0.375);
+    transport.set_master_muted(true);
+    SongConfigurationCapture capture(transport, original);
+    saved = capture.capture();
+    std::reverse(saved.tracks.begin(), saved.tracks.end());
+    save_song_configuration(file, saved);
+  }
+
+  void move_sources() {
+    fs::rename(original, replacement);
+    fs::rename(replacement / "Bass.wav", replacement / "Apple.wav");
+    fs::rename(replacement / "Piano.wav", replacement / "Zebra.wav");
+    fs::rename(replacement / "Guide.wav", replacement / "MD Cues.wav");
+  }
+
+  void unchanged_file() const {
+    require(serialize_song_configuration(read_song_configuration(file)) == serialize_song_configuration(saved),
+        "Relinking wrote new locations or mixer settings to disk");
+  }
+};
+
+void relinking() {
+  RelinkFixture fixture;
+  auto session = backend();
+  const auto initial = open(session.get(), {fixture.file});
+  require(playback(session.get(), PSPlaybackCommandPlay).success, "Could not start the previous song");
+  advance_native_output(8000);
+  fixture.move_sources();
+  const auto result = relink(session.get(), fixture.file, fixture.replacement);
+  require(result.status == PSLoadStatusLoaded && result.error.empty() && result.stopped &&
+      result.thread == initial.thread && result.thread != std::this_thread::get_id(),
+      "Relinking failed or did not complete on the owning worker");
+  require(result.source == fs::canonical(fixture.file).string() && result.sample_rate == 8000 &&
+      result.duration == 10 && result.names == std::vector<std::string>({"Zebra", "MD Cues", "Apple"}),
+      "Relinking lost source identity, timing, or saved track order");
+  require(result.volumes == initial.volumes && result.muted == initial.muted && result.solo == initial.solo &&
+      result.master_volume == initial.master_volume && result.master_muted == initial.master_muted,
+      "Relinking changed restored mixer settings");
+  const auto state = playback(session.get(), PSPlaybackCommandInspect).state;
+  require(state.status == PSPlaybackStatusStopped && state.position_seconds == 0,
+      "Relinking did not reset playback to the beginning");
+  silent(signals(session.get()), 3);
+  fixture.unchanged_file();
+  require(inspect(session.get()).names == result.names, "Inspection lost the relinked sources");
+  require(volume(session.get(), 0.625, 0).success && master_mute(session.get(), false).success &&
+      playback(session.get(), PSPlaybackCommandPlay).success, "Relinked playback could not be controlled");
+  require(signals(session.get(), 400).value.frames == 400, "Relinked readers could not render");
+  fixture.unchanged_file();
+
+  auto empty = backend();
+  require(relink(empty.get(), fixture.file, fixture.replacement).status == PSLoadStatusLoaded,
+      "Relinking required an already loaded song");
+}
+
+void relink_failures() {
+  RelinkFixture fixture;
+  auto session = backend();
+  const auto before = open(session.get(), {fixture.file});
+  require(playback(session.get(), PSPlaybackCommandPlay).success, "Could not start playback");
+  advance_native_output(8000);
+  fixture.move_sources();
+  const auto invalid = fixture.root.path / "Invalid.plsong";
+  std::ofstream(invalid) << "not json";
+  const auto mismatch = fixture.root.path / "Mismatch";
+  fs::create_directory(mismatch);
+  write_pcm_wav(mismatch / "Bass.wav", 8000, 1, 16, 40000);
+  write_pcm_wav(mismatch / "Piano.wav", 8000, 2, 16, 40000);
+  write_pcm_wav(mismatch / "Guide.wav", 8000, 1, 16, 40000);
+  for (const auto &[file, folder] : std::vector<std::pair<fs::path, fs::path>>{
+      {fixture.file, mismatch}, {fixture.file, fixture.root.path / "Missing"},
+      {invalid, fixture.replacement}, {fixture.root.path / "Missing.plsong", fixture.replacement}}) {
+    const auto failed = relink(session.get(), file, folder);
+    require(failed.status == PSLoadStatusFailed && !failed.error.empty(), "Invalid replacements were accepted");
+    const auto current = inspect(session.get());
+    const auto state = playback(session.get(), PSPlaybackCommandInspect).state;
+    require(current.source == before.source && current.names == before.names &&
+        current.volumes == before.volumes && current.muted == before.muted && current.solo == before.solo &&
+        current.master_volume == before.master_volume && current.master_muted == before.master_muted &&
+        state.status == PSPlaybackStatusPlaying && state.position_seconds == 1,
+        "Failed relinking changed the current song or playback");
+    fixture.unchanged_file();
+  }
+  require(relink(session.get(), fixture.file, fixture.replacement).status == PSLoadStatusLoaded,
+      "Failure left request admission blocked");
 }
 
 void write_set(const fs::path &file) {
@@ -794,6 +926,13 @@ void admission() {
       !ps_backend_open(session.get(), &empty, 257, nullptr, Completion::receive, &unused) &&
       !ps_backend_inspect(nullptr, Completion::receive, &unused) &&
       !ps_backend_inspect(session.get(), nullptr, nullptr), "Invalid API request was accepted");
+  require(!ps_backend_relink(nullptr, "song.plsong", "stems", Completion::receive, &unused) &&
+      !ps_backend_relink(session.get(), nullptr, "stems", Completion::receive, &unused) &&
+      !ps_backend_relink(session.get(), "", "stems", Completion::receive, &unused) &&
+      !ps_backend_relink(session.get(), "song.plsong", nullptr, Completion::receive, &unused) &&
+      !ps_backend_relink(session.get(), "song.plsong", "", Completion::receive, &unused) &&
+      !ps_backend_relink(session.get(), "song.plsong", "stems", nullptr, &unused),
+      "Invalid relink API arguments were accepted");
   struct Gate {
     std::promise<void> entered;
     std::shared_future<void> release;
@@ -818,6 +957,8 @@ void admission() {
     accepted = ps_backend_open(session.get(), &path, 1, nullptr, Completion::receive, queued.get());
   }
   if (accepted) queued.release();
+  const bool relink_overlap = ps_backend_relink(session.get(), "saved.plsong", "stems",
+      Completion::receive, &unused);
   const bool overlapped = ps_backend_inspect(session.get(), Completion::receive, &unused);
   const bool playback_overlap = ps_backend_playback(session.get(), PSPlaybackCommandPlay,
       PlaybackCompletion::receive, nullptr);
@@ -832,6 +973,7 @@ void admission() {
   const auto ignore_signal = [](void *, const PSSignalResult *) {};
   const bool signal_overlap = ps_backend_signal_levels(session.get(), ignore_signal, nullptr);
   release.set_value();
+  require(!relink_overlap, "Relinking overlapped a queued loading request");
   require(!signal_overlap, "Signals overlapped a queued loading request");
   require(!master_mute_overlap, "Master mute overlapped a queued loading request");
   require(!mixer_overlap, "Mixer request overlapped a queued loading request");
@@ -850,6 +992,8 @@ int main(int argc, char **argv) {
     const std::string name = argv[1];
     if (name == "collections") collections(argv[2]);
     else if (name == "configuration") configuration();
+    else if (name == "relinking") relinking();
+    else if (name == "relink_failures") relink_failures();
     else if (name == "projects") projects();
     else if (name == "admission") admission();
     else if (name == "playback") playback_controls();
