@@ -31,10 +31,7 @@ bool valid_text(std::string_view text) {
 
 } // namespace
 
-void validate_song_configuration_timing(const SongConfiguration &song) {
-  const auto &timing = song.timing;
-  if (song.schema_version == 1 && (timing.tempo_map || timing.time_signatures || timing.sections))
-    throw std::invalid_argument("Timing metadata requires song schema version 2.");
+void validate_song_configuration_timing(const SongConfigurationTiming &timing) {
   if (timing.tempo_map) {
     const auto &points = *timing.tempo_map;
     validate_map(points);

@@ -1,6 +1,6 @@
 # SongConfigurationCapture
 
-`SongConfigurationCapture` lets you capture a loaded song's source references and requested mixer settings without changing playback. Keep one capture object for the configuration you are working on, and call `capture()` whenever you need its current values.
+`SongConfigurationCapture` lets you capture a loaded song's source references, requested mixer settings, and available timing without changing playback. Keep one capture object for the configuration you are working on, and call `capture()` whenever you need its current values.
 
 It produces a [SongConfiguration](SongConfiguration.md) in memory. It does not write a file or start playback.
 
@@ -12,7 +12,8 @@ Declared in `src/songs/song_configuration_capture.hpp`:
 class SongConfigurationCapture {
 public:
   SongConfigurationCapture(Transport &transport,
-                           const std::filesystem::path &stem_folder);
+                           const std::filesystem::path &stem_folder,
+                           SongConfigurationTiming timing = {});
   SongConfigurationCapture(Transport &transport, const SongConfiguration &song);
   SongConfigurationCapture(const SongConfigurationCapture &) = delete;
   SongConfigurationCapture &operator=(const SongConfigurationCapture &) = delete;
@@ -53,7 +54,24 @@ After [restoring a saved configuration](SongConfigurationPlayback.md), use the o
 playset::SongConfigurationCapture capture(*transport, configuration);
 ```
 
-This keeps the saved song ID, each persistent track ID, and the expected collection and individual fingerprints. The constructor checks the configuration and matches its source filenames and order to the transport. It does not fingerprint the audio itself; restore and verify the song first. Later `capture()` calls check those saved fingerprints before returning updated mixer settings.
+This keeps the saved song ID, each persistent track ID, the expected collection and individual fingerprints, and any saved timing. Missing timing collections stay missing; explicitly empty sections stay empty. The constructor checks the configuration and matches its source filenames and order to the transport. It does not fingerprint the audio itself; restore and verify the song first. Later `capture()` calls check those saved fingerprints before returning updated mixer settings.
+
+## Keeping imported timing
+
+When you have imported timing, pass it when creating the capture object:
+
+```cpp
+playset::SongConfigurationCapture capture(
+    transport, stem_folder, playset::capture_song_timing(imported.timing));
+```
+
+`capture_song_timing()` copies the available tempo map, time signatures, and sections into the saved representation. It leaves out empty runtime collections and raw locators. Section IDs, repeated names, ordering, and playback-relative boundaries stay as supplied. Invalid supplied timing throws rather than being repaired or replaced with defaults.
+
+The capture object owns its timing copy. Changing the imported result or an earlier captured configuration does not change later captures. Mixer edits, Pause, Stop, and Seek do not shift timing positions or regenerate section IDs.
+
+After reopening or relinking a saved song, pass its configuration to the configuration constructor. That keeps the saved timing alongside its identity while future captures collect current mixer settings. Every captured result uses the current document schema version, including when you continue a version `1` configuration without timing.
+
+Timing stays alongside the configuration; it is not stored in the audio transport. You can still create a capture object with only a transport and stem folder for a song without timing.
 
 ## Capturing mixer settings
 
@@ -77,4 +95,4 @@ An unsuccessful capture returns no partial configuration, does not establish a n
 
 Create and use the object on the transport's control thread. Fingerprinting performs blocking file access and uses its own readers, while the audio thread continues independently. Do not call it from an audio callback or from a second thread that could race with control changes.
 
-`test/song_capture_test.cpp` uses silent test output. It checks live requested settings, additive solos, muted volumes, master controls, reference settings, duplicate stems, stable IDs, restored configurations, saved fingerprint baselines, folder validation, failed-capture recovery, and that capture leaves playback running at its existing position. It never opens an audio device.
+`test/song_capture_test.cpp` uses silent test output. It checks live requested settings, additive solos, muted volumes, master controls, reference settings, duplicate stems, stable IDs, restored configurations, imported and partial timing, repeated section names, independent timing copies, saved fingerprint baselines, folder validation, failed-capture recovery, and that capture leaves playback running at its existing position. It never opens an audio device.

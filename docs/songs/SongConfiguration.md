@@ -105,6 +105,20 @@ Sections keep their original IDs, names, order, and boundaries. IDs must be uniq
 
 Each collection supports at most 100,000 entries, and the whole document still has the 1 MiB limit. These checks validate the supplied values without opening audio. Checking whether a boundary fits the actual audio duration requires the source audio; the JSON functions do not perform that check.
 
+## Using saved timing
+
+Use `restore_song_timing()` when you want the saved values as a `SongTiming`:
+
+```cpp
+const auto timing = playset::restore_song_timing(configuration.timing);
+```
+
+You receive `std::nullopt` when no timing collection was supplied. Otherwise, the returned value holds independent copies of the available points and sections. Missing collections appear as empty vectors in this runtime view; no tempo, meter, section, or raw locator is invented. Invalid values throw `std::invalid_argument`.
+
+Keep the configuration alongside that view when saving again. It remembers whether a collection was omitted or explicitly empty. [SongConfigurationCapture](SongConfigurationCapture.md#keeping-imported-timing) keeps that distinction when you continue a saved configuration and capture new mixer settings.
+
+For imported `SongTiming`, `capture_song_timing()` copies its nonempty tempo, time-signature, and section collections into `SongConfigurationTiming`. Empty runtime collections are left out, and raw locators are not copied. Both helpers are part of `PlaySet::Songs` and do not access audio or change playback.
+
 ## Track identity and settings
 
 Each `SongTrackConfiguration` contains:
@@ -196,4 +210,4 @@ The module uses [JSON for Modern C++](https://json.nlohmann.me/integration/cmake
 
 `test/song_reader_test.cpp` checks reading those values back, field order and whitespace, required fields and types, invalid digests and versions, duplicate keys, malformed JSON, and size limits. It also checks reading saved files. All fixtures are created during the tests.
 
-`test/song_timing_configuration_test.cpp` checks tempo ramps, simultaneous tempo points, time-signature changes, section identity and repeated names, partial timing, version `1` compatibility, and invalid timing or JSON fields.
+`test/song_timing_configuration_test.cpp` checks tempo ramps, simultaneous tempo points, time-signature changes, section identity and repeated names, partial timing, version `1` compatibility, invalid timing or JSON fields, and conversion between saved and runtime timing without inventing missing collections.

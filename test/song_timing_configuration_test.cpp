@@ -175,6 +175,43 @@ void validation() {
   rejects([&] { (void)parse_song_configuration(duplicate); });
 }
 
+void conversion() {
+  const auto song = configuration();
+  for (unsigned selection = 0; selection < 8; ++selection) {
+    auto partial = song.timing;
+    if (!(selection & 1)) partial.tempo_map.reset();
+    if (!(selection & 2)) partial.time_signatures.reset();
+    if (!(selection & 4)) partial.sections.reset();
+    auto timing = restore_song_timing(partial);
+    require(timing.has_value() == (selection != 0), "Restoration invented or discarded timing");
+    if (!timing) continue;
+    require(timing->locators.empty(), "Restoration invented raw locators");
+    auto roundtrip = song;
+    roundtrip.timing = capture_song_timing(*timing);
+    auto expected = song;
+    expected.timing = partial;
+    require(serialize_song_configuration(roundtrip) == serialize_song_configuration(expected),
+            "Timing conversion changed supplied values or invented missing collections");
+    timing->sections.clear();
+    require(song.timing.sections->size() == 3, "Restored timing shares mutable state with its source");
+  }
+  require(!restore_song_timing(capture_song_timing(SongTiming{})), "Empty runtime timing invented metadata");
+  SongTiming locators_only;
+  locators_only.locators.push_back({"locator-0", "Verse", 0, 0});
+  require(!restore_song_timing(capture_song_timing(locators_only)), "Raw locators became saved timing");
+  auto empty_sections = SongConfigurationTiming{};
+  empty_sections.sections.emplace();
+  const auto empty = restore_song_timing(empty_sections);
+  require(empty && empty->tempo_map.empty() && empty->time_signatures.empty() && empty->sections.empty(),
+          "Explicit empty sections invented a tempo or time signature");
+  auto invalid = song.timing;
+  invalid.sections->back().start_seconds = 0;
+  rejects([&] { (void)restore_song_timing(invalid); });
+  auto runtime = *restore_song_timing(song.timing);
+  runtime.tempo_map.front().bpm = 0;
+  rejects([&] { (void)capture_song_timing(runtime); });
+}
+
 } // namespace
 
 int main(int argc, char *argv[]) {
@@ -184,6 +221,7 @@ int main(int argc, char *argv[]) {
     if (name == "roundtrip") roundtrip();
     else if (name == "compatibility") compatibility();
     else if (name == "validation") validation();
+    else if (name == "conversion") conversion();
     else throw std::runtime_error("Unknown song timing configuration test case");
   } catch (const std::exception &error) {
     std::cerr << error.what() << '\n';

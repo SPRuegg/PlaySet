@@ -6,19 +6,21 @@
 
 #include <map>
 #include <stdexcept>
+#include <utility>
 
 namespace playset {
 
 SongConfigurationCapture::SongConfigurationCapture(
-    Transport &transport, const std::filesystem::path &stem_folder)
+    Transport &transport, const std::filesystem::path &stem_folder, SongConfigurationTiming timing)
     : transport_(transport), id_(detail::create_song_id()),
-      stem_folder_(std::filesystem::canonical(stem_folder)) {
+      stem_folder_(std::filesystem::canonical(stem_folder)), timing_(std::move(timing)) {
+  detail::validate_song_configuration_timing(timing_);
   bind_sources(nullptr);
 }
 
 SongConfigurationCapture::SongConfigurationCapture(Transport &transport, const SongConfiguration &song)
     : transport_(transport), id_(song.id), stem_folder_(std::filesystem::canonical(song.stem_folder)),
-      expected_(song.fingerprint) {
+      timing_(song.timing), expected_(song.fingerprint) {
   detail::validate_song_configuration(song);
   bind_sources(&song);
 }
@@ -50,6 +52,7 @@ SongConfiguration SongConfigurationCapture::capture() {
   song.id = id_;
   song.stem_folder = stem_folder_;
   song.master = {state.master_volume, state.master_muted};
+  song.timing = timing_;
   std::vector<std::filesystem::path> paths;
   paths.reserve(sources_.size());
   song.tracks.reserve(sources_.size());

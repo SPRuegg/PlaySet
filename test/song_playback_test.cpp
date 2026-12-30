@@ -84,6 +84,9 @@ struct Fixture {
     song.tracks[2].muted = true;
     song.tracks[2].solo = true;
     song.master = {0.3, true};
+    song.timing.tempo_map = std::vector<TempoPoint>{{0, 120, TempoInterpolation::linear}, {2, 90}, {2, 100}};
+    song.timing.time_signatures = std::vector<TimeSignaturePoint>{{0, 4, 4}, {2, 7, 8}};
+    song.timing.sections = std::vector<SongSection>{{"section-7", "Verse", 0.125, 1}, {"section-3", "Verse", 1, 2}};
   }
 };
 
@@ -95,6 +98,9 @@ void settings() {
   const auto saved = read_song_configuration(file);
   OutputProbe probe;
   auto transport = restore_song_configuration(saved, probe.factory());
+  SongConfigurationCapture continuing(*transport, saved);
+  require(serialize_song_configuration(continuing.capture()) == serialize_song_configuration(saved),
+          "Reopening and capturing changed timing, section IDs, or saved settings");
   const auto state = transport->snapshot();
   require(state.status == TransportStatus::stopped && state.position_seconds == 0 &&
               state.duration_seconds == 2 && state.master_volume == 0.3 && state.master_muted &&
@@ -178,6 +184,12 @@ void failures() {
   rejects([&] { current = restore_song_configuration(wrong, candidate.factory()); });
   wrong = fixture.song;
   wrong.master.volume = 2;
+  rejects([&] { current = restore_song_configuration(wrong, candidate.factory()); });
+  wrong = fixture.song;
+  wrong.timing.tempo_map->back().beat = -1;
+  rejects([&] { current = restore_song_configuration(wrong, candidate.factory()); });
+  wrong = fixture.song;
+  wrong.timing.sections->back().id = wrong.timing.sections->front().id;
   rejects([&] { current = restore_song_configuration(wrong, candidate.factory()); });
   const auto guide = fixture.folder.path / "Guide.wav";
   const auto held = fixture.folder.path / "held";

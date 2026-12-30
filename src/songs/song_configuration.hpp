@@ -36,6 +36,9 @@ struct SongConfigurationTiming {
   std::optional<std::vector<SongSection>> sections;
 };
 
+[[nodiscard]] SongConfigurationTiming capture_song_timing(const SongTiming &timing);
+[[nodiscard]] std::optional<SongTiming> restore_song_timing(const SongConfigurationTiming &timing);
+
 struct SongConfiguration {
   std::uint32_t schema_version = song_schema_version;
   std::string id;

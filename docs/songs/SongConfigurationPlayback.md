@@ -51,6 +51,14 @@ Master volume and mute are restored too. Requested levels are kept separately fr
 
 The transport uses numeric track IDs in this restored order. The persistent song and track IDs remain in your configuration; restoration does not rename, regenerate, or modify them. Keep that configuration when you need its saved identity.
 
+## Keeping timing alongside playback
+
+Your configuration keeps its optional tempo map, time signatures, and sections after restoration. Use `restore_song_timing(configuration.timing)` to get a runtime view for displaying or inspecting them. Missing timing stays missing, and positions remain relative to the beginning of playback.
+
+The transport handles audio and mixer state; it does not take ownership of the configuration's timing. Keep the configuration alongside it. When you want to save later mixer edits, create `SongConfigurationCapture(*transport, configuration)` so its timing and persistent IDs stay with those updated settings.
+
+Restoration validates supplied timing before preparing sources or creating output. Invalid timing throws as configuration data, rather than asking you to relink stems, and leaves your current song untouched.
+
 ## Keeping the current song on failure
 
 ```cpp
@@ -67,7 +75,7 @@ Call this function on your control thread, outside the audio callback. It perfor
 
 ## Tests
 
-`test/song_playback_test.cpp` uses synthetic WAV, AAC, and ALAC sources with silent output. It checks saved-file round trips, track order, duplicate audio, requested mixer settings, additive solos, master mute, and the first rendered levels. It also checks reference replacements, relocated sources, folder aliases, invalid audio, missing files, extra stems, sample-rate mismatches, swapped filenames, fingerprint mismatches, and output failures.
+`test/song_playback_test.cpp` uses synthetic WAV, AAC, and ALAC sources with silent output. It checks saved-file round trips, track order, duplicate audio, timing preservation through reopening and relinking, requested mixer settings, additive solos, master mute, and the first rendered levels. It also checks reference replacements, relocated sources, folder aliases, invalid audio, missing files, extra stems, sample-rate mismatches, swapped filenames, fingerprint mismatches, and output failures.
 
 Failure checks keep an existing transport playing and verify that its position, settings, and output remain intact. These tests do not open an audio device.
 
