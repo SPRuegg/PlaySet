@@ -99,8 +99,8 @@ void run_commands(std::unique_ptr<Transport> &current, std::istream &commands,
       "  open <path> (load a .plsong stopped; quote paths containing spaces)\n"
       "  import <path> [set-file] (import an .als or project folder stopped; quote paths containing spaces)\n"
       "  artwork (show imported cover dimensions and PNG byte count)\n"
-      "  timing (show imported tempo and time signatures)\n"
-      "  sections (show imported song sections)\n"
+      "  timing (show song tempo and time signatures)\n"
+      "  sections (show song sections)\n"
       "  save-as <path> (quote paths containing spaces; include .plsong)\n"
       "  save (update the last successful destination)\n";
   output << help;
@@ -121,10 +121,11 @@ void run_commands(std::unique_ptr<Transport> &current, std::istream &commands,
         auto candidate = restore_relinked_song_configuration(song, folder);
         auto candidate_capture = std::make_unique<SongConfigurationCapture>(
             *candidate.transport, candidate.configuration);
+        auto candidate_timing = restore_song_timing(candidate.configuration.timing);
         capture = std::move(candidate_capture);
         current = std::move(candidate.transport);
         destination = std::move(candidate_path);
-        timing.reset();
+        timing = std::move(candidate_timing);
         artwork.reset();
         output << "Relinked " << std::quoted(destination->string())
                << " (stopped; locations are not saved).\n";
@@ -161,11 +162,12 @@ void run_commands(std::unique_ptr<Transport> &current, std::istream &commands,
         const auto song = read_song_configuration(candidate_path);
         auto candidate = restore_song_configuration(song);
         auto candidate_capture = std::make_unique<SongConfigurationCapture>(*candidate, song);
+        auto candidate_timing = restore_song_timing(song.timing);
         // Release the old capture before replacing the transport it references.
         capture = std::move(candidate_capture);
         current = std::move(candidate);
         destination = std::move(candidate_path);
-        timing.reset();
+        timing = std::move(candidate_timing);
         artwork.reset();
         output << "Opened " << std::quoted(destination->string()) << " (stopped).\n";
         continue;
@@ -185,8 +187,8 @@ void run_commands(std::unique_ptr<Transport> &current, std::istream &commands,
           if (action == "timing") write_timing(output, *timing);
           else write_sections(output, *timing);
         } else {
-          output << (action == "timing" ? "No imported timing is available for this song.\n"
-                                       : "No imported sections are available for this song.\n");
+          output << (action == "timing" ? "No timing is available for this song.\n"
+                                       : "No sections are available for this song.\n");
         }
         continue;
       }
@@ -195,8 +197,6 @@ void run_commands(std::unique_ptr<Transport> &current, std::istream &commands,
         break;
       }
       if (action == "save" || action == "save-as") {
-        if (timing)
-          throw std::invalid_argument("Imported songs cannot be saved by the current song format.");
         std::filesystem::path candidate;
         if (action == "save-as") {
           std::string path;
@@ -210,7 +210,8 @@ void run_commands(std::unique_ptr<Transport> &current, std::istream &commands,
         }
         if (!capture)
           capture = std::make_unique<SongConfigurationCapture>(
-              transport, transport.stems().front().path.parent_path());
+              transport, transport.stems().front().path.parent_path(),
+              timing ? capture_song_timing(*timing) : SongConfigurationTiming{});
         const auto song = capture->capture();
         save_song_configuration(candidate, song);
         destination = std::move(candidate);
@@ -320,7 +321,7 @@ void run_transport_console(const std::filesystem::path &source, std::istream &co
     auto transport = restore_song_configuration(song);
     auto capture = std::make_unique<SongConfigurationCapture>(*transport, song);
     output << "Opened " << std::quoted(file.string()) << " (stopped).\n";
-    run_commands(transport, commands, output, errors, std::move(capture), file);
+    run_commands(transport, commands, output, errors, std::move(capture), file, restore_song_timing(song.timing));
   } else if ((extension == ".als" && !directory) ||
       (directory && (selected_set || !discover_ableton_sets(source).empty()))) {
     auto imported = import_source(source, selected_set);
@@ -352,7 +353,8 @@ void run_relink_console(const std::filesystem::path &file,
       *candidate.transport, candidate.configuration);
   output << "Relinked " << std::quoted(destination.string())
          << " (stopped; locations are not saved).\n";
-  run_commands(candidate.transport, commands, output, errors, std::move(capture), destination);
+  run_commands(candidate.transport, commands, output, errors, std::move(capture), destination,
+      restore_song_timing(candidate.configuration.timing));
 }
 
 } // namespace playset
