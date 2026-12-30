@@ -2,6 +2,7 @@
 
 #include "importing/ableton/ableton_project.hpp"
 #include "songs/song_configuration_playback.hpp"
+#include "songs/song_configuration_relink_playback.hpp"
 #include "songs/song_file.hpp"
 
 #include <condition_variable>
@@ -80,6 +81,16 @@ LoadedSong load(const std::vector<fs::path> &paths, const std::optional<fs::path
   return song;
 }
 
+LoadedSong relink(const fs::path &file, const fs::path &replacement_folder) {
+  LoadedSong song;
+  const auto source = fs::canonical(file);
+  auto restored = restore_relinked_song_configuration(read_song_configuration(source), replacement_folder);
+  song.source = source.string();
+  song.configuration = std::move(restored.configuration);
+  song.transport = std::move(restored.transport);
+  return song;
+}
+
 struct Reply {
   PSLoadResult result{};
   PSSongInfo info{};
@@ -143,6 +154,7 @@ struct Request {
   bool inspect = false;
   std::vector<fs::path> paths;
   std::optional<fs::path> selected;
+  std::optional<fs::path> replacement_folder;
   PSLoadCompletion completion = nullptr;
   PSPlaybackCompletion playback_completion = nullptr;
   PSPlaybackCommand command = PSPlaybackCommandInspect;
@@ -373,7 +385,9 @@ struct PSBackend {
         if (request->inspect) {
           reply.describe(current);
         } else {
-          auto candidate = load(request->paths, request->selected);
+          auto candidate = request->replacement_folder
+              ? relink(request->paths.front(), *request->replacement_folder)
+              : load(request->paths, request->selected);
           reply.describe(candidate);
           current = std::move(candidate);
         }
@@ -384,7 +398,8 @@ struct PSBackend {
         try {
           reply.error = error.what();
           reply.result = {};
-          reply.result.status = PSLoadStatusFailed;
+          reply.result.status = dynamic_cast<const SongSourceError *>(&error)
+              ? PSLoadStatusRelinkRequired : PSLoadStatusFailed;
           reply.result.error = reply.error.c_str();
           result = &reply.result;
         } catch (...) {}
@@ -414,6 +429,20 @@ bool ps_backend_open(PSBackend *backend, const char *const *paths, size_t count,
       request->paths.emplace_back(paths[i]);
     }
     if (selected_set) request->selected = selected_set;
+    return backend->submit(std::move(request));
+  } catch (...) { return false; }
+}
+
+bool ps_backend_relink(PSBackend *backend, const char *file, const char *replacement_folder,
+                       PSLoadCompletion completion, void *context) {
+  if (!backend || !file || !*file || !replacement_folder || !*replacement_folder || !completion)
+    return false;
+  try {
+    auto request = std::make_unique<Request>();
+    request->paths.emplace_back(file);
+    request->replacement_folder = replacement_folder;
+    request->completion = completion;
+    request->context = context;
     return backend->submit(std::move(request));
   } catch (...) { return false; }
 }

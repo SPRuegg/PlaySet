@@ -28,7 +28,29 @@ The existing loaders enforce format, sample rate, channel, frame count, and trac
 
 Paths are copied before the function returns, so you can release your input strings afterward. The function returns `true` when it accepts the request. It returns `false` for invalid API arguments, an overlapping request, shutdown, or a failure to copy or enqueue the request. A rejected request does not invoke your callback.
 
-An accepted request invokes your completion callback exactly once on the worker. The result distinguishes a loaded song, a required selection, and a loading failure. Successful loads begin stopped at position zero, with no call to Play.
+An accepted request invokes your completion callback exactly once on the worker. The result distinguishes a loaded song, a required selection, a need to relink saved stems, and a loading failure. Successful loads begin stopped at position zero, with no call to Play.
+
+## Relinking a saved song
+
+If a valid saved configuration cannot verify its stem folder or files, Open returns `PSLoadStatusRelinkRequired` with an explanation. In Swift, you receive `.relinkRequired`. You can ask for a replacement folder and retry using the same saved song file. Missing folders, renamed or missing files, invalid audio, and fingerprint mismatches use this result. An invalid song document or output setup failure remains an ordinary failure, since selecting another stem folder would not resolve it.
+
+Use `ps_backend_relink()` with a `.plsong` file and a replacement stem folder when the original folder has moved or is unavailable. You can make this request before loading any song, or use it to replace the one already loaded:
+
+```cpp
+ps_backend_relink(backend, saved_file, replacement_folder, completion, context);
+```
+
+The backend copies both paths before returning and checks the replacement on its owning worker. Musical tracks are matched by their fingerprints, so filenames can change. Matching filenames help distinguish duplicate stems; unresolved assignments are rejected. Click and Guide are identified separately and must contain valid replacement audio. See [Song configuration relinking](../../songs/SongConfigurationRelink.md) for the full matching rules.
+
+You receive the same `PSLoadResult` as Open. Success gives you the renamed tracks in their saved order, with their restored volume, mute, solo, and master settings. Playback starts stopped at the beginning, and the source in the summary remains the saved song file. The backend keeps the updated configuration alongside its transport, including the persistent IDs and replacement locations.
+
+A failed request leaves your current song and settings unchanged. Playback can continue while the replacement is checked; a successful request adopts the saved settings and stops at the beginning. Finish any pending mixer changes before replacing a song so they cannot reach the replacement.
+
+Relinking does not write to the saved file. The updated locations stay in the backend's in-memory configuration. Opening the file again still uses its on-disk locations until you explicitly save an updated configuration.
+
+Relink shares Open's admission and callback rules: a rejected request returns `false` without a callback, and an accepted request calls back exactly once. Copy the summary and any error text before returning from the callback.
+
+In Swift, call `await backend.relink(savedFile, replacementFolder: folder)`. You receive `.loaded` with a copied song summary or `.failed` with an explanation. The adapter waits its turn alongside loading, transport, mixer, and signal requests, without blocking the main thread.
 
 ## Choosing a Live Set
 

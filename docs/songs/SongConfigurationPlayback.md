@@ -61,6 +61,8 @@ If `current` is a `std::unique_ptr<Transport>`, this assignment replaces it only
 
 Source validation and fingerprint checks finish before the new output is created. A failed attempt returns no partial transport and does not write or delete any files. Restoration itself never calls Play or changes a transport you already own.
 
+If a valid configuration’s sources cannot be opened or verified, restoration throws `SongSourceError`, which derives from `std::runtime_error`. You can catch it separately when you want to ask for replacement stems. Invalid configuration data and output setup failures keep their ordinary exception types, so you can report those without suggesting a different stem folder.
+
 Call this function on your control thread, outside the audio callback. It performs blocking file access, fingerprint calculations, initial buffering, and output setup. You can provide an output factory for a different playback output or for silent testing.
 
 ## Tests

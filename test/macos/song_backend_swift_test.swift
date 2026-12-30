@@ -47,6 +47,16 @@ private func copiedSignalReadings() throws {
 struct SongBackendChecks {
     static func main() async throws {
         try copiedSignalReadings()
+        let sourceFailure = "Saved stems unavailable".withCString { message in
+            var result = PSLoadResult()
+            result.status = PSLoadStatusRelinkRequired
+            result.error = message
+            return SongOpenResult(result)
+        }
+        guard case let .relinkRequired(message) = sourceFailure else {
+            throw CheckFailure(message: "A source failure lost its recovery status across the Swift bridge.")
+        }
+        try require(message == "Saved stems unavailable", "The source failure message was not copied.")
         guard CommandLine.arguments.count == 2, let backend = SongBackend() else {
             throw CheckFailure(message: "Choose a fixture folder and create a backend.")
         }
@@ -146,6 +156,16 @@ struct SongBackendChecks {
             }
             try await group.waitForAll()
         }
+
+        guard case let .updated(beforeRelink) = await backend.playback(.inspect),
+              case .failed = await backend.relink(source.deletingPathExtension().appendingPathExtension("plsong"),
+                                                  replacementFolder: source.deletingLastPathComponent()),
+              case let .updated(afterRelink) = await backend.playback(.inspect) else {
+            throw CheckFailure(message: "A missing saved file was accepted or blocked later requests.")
+        }
+        try require(afterRelink.hasSong && afterRelink.status == beforeRelink.status &&
+                    afterRelink.position == beforeRelink.position && afterRelink.duration == beforeRelink.duration,
+                    "A failed relink changed playback across the Swift bridge.")
 
         for (target, level) in [(VolumeTarget.track(-1), 0.5), (.track(1), 0.5), (.master, Double.nan)] {
             guard case .failed = await backend.setVolume(target, to: level) else {

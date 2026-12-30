@@ -12,6 +12,7 @@ struct SongOpenAlert: Identifiable {
     let id = UUID()
     let title: String
     let message: String
+    var relinkFile: URL? = nil
 }
 
 @MainActor
@@ -34,6 +35,7 @@ final class SongWorkspace {
     @ObservationIgnored private var pendingTargets: [VolumeTarget] = []
     @ObservationIgnored private var volumeWriter: Task<Void, Never>?
     private(set) var isLoading = false
+    private(set) var loadingMessage = "Opening song…"
     private var isPicking = false
     private var isControlling = false
     private(set) var playback = PlaybackState()
@@ -282,6 +284,38 @@ final class SongWorkspace {
         }
     }
 
+    func relinkStems(for file: URL) {
+        alert = nil
+        guard canOpen else { return }
+        isPicking = true
+        DispatchQueue.main.async { [weak self] in
+            self?.chooseReplacementFolder(for: file)
+        }
+    }
+
+    private func chooseReplacementFolder(for file: URL) {
+        let panel = NSOpenPanel()
+        panel.title = "Choose Replacement Stems"
+        panel.prompt = "Relink"
+        panel.message = "Choose the replacement stem folder for \(file.lastPathComponent). The saved file won’t be changed."
+        panel.canChooseFiles = false
+        panel.canChooseDirectories = true
+        panel.allowsMultipleSelection = false
+        let completion: (NSApplication.ModalResponse) -> Void = { [weak self] response in
+            guard let self else { return }
+            self.isPicking = false
+            guard response == .OK, let folder = panel.url else { return }
+            self.loadSong(progress: "Relinking song…", failureTitle: "Couldn’t Relink Song") { backend in
+                await backend.relink(file, replacementFolder: folder)
+            }
+        }
+        if let window = NSApp.mainWindow {
+            panel.beginSheetModal(for: window, completionHandler: completion)
+        } else {
+            panel.begin(completionHandler: completion)
+        }
+    }
+
     func chooseSet(_ file: URL) {
         guard let selection, selection.candidates.contains(file) else { return }
         self.selection = nil
@@ -294,10 +328,22 @@ final class SongWorkspace {
             showFailure("Choose one song source or between 1 and 256 audio files.")
             return
         }
+        loadSong(sources: sources) { backend in
+            await backend.load(sources, selectedSet: selectedSet)
+        }
+    }
+
+    private func loadSong(
+        sources: [URL] = [], progress: String = "Opening song…", failureTitle: String = "Couldn’t Open Song",
+        request: @escaping @Sendable (SongBackend) async -> SongOpenResult
+    ) {
+        guard !isLoading else { return }
         guard let backend else {
-            showFailure("The song loading backend could not be started. Restart PlaySet and try again.")
+            alert = SongOpenAlert(title: failureTitle,
+                                 message: "The song loading backend could not be started. Restart PlaySet and try again.")
             return
         }
+        loadingMessage = progress
         isLoading = true
         clearSignalDisplay()
         let previous = suspendMonitoring()
@@ -309,7 +355,7 @@ final class SongWorkspace {
             await pendingVolumes?.value
             await pendingMixer?.value
             await pendingMasterMute?.value
-            let result = await backend.load(sources, selectedSet: selectedSet)
+            let result = await request(backend)
             guard let self else { return }
             self.isLoading = false
             switch result {
@@ -335,8 +381,16 @@ final class SongWorkspace {
                 }
             case let .selectionRequired(candidates):
                 self.selection = LiveSetChoice(sources: sources, candidates: candidates)
+            case let .relinkRequired(message):
+                if sources.count == 1, let file = sources.first, file.pathExtension.lowercased() == "plsong" {
+                    self.alert = SongOpenAlert(title: "Invalid Stems Directory",
+                        message: "The saved stem folder is unavailable or its files could not be verified. Choose Relink Stems to select a replacement folder.\n\n" + message,
+                        relinkFile: file)
+                } else {
+                    self.alert = SongOpenAlert(title: failureTitle, message: message)
+                }
             case let .failed(message):
-                self.showFailure(message)
+                self.alert = SongOpenAlert(title: failureTitle, message: message)
             }
             self.monitorPlayback()
         }

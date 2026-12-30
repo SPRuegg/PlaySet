@@ -14,7 +14,8 @@ typedef enum PSLoadStatus {
   PSLoadStatusLoaded,
   PSLoadStatusSelectionRequired,
   PSLoadStatusFailed,
-  PSLoadStatusEmpty
+  PSLoadStatusEmpty,
+  PSLoadStatusRelinkRequired
 } PSLoadStatus;
 
 typedef struct PSTrackInfo {
@@ -158,6 +159,12 @@ void ps_backend_destroy(PSBackend *backend);
 bool ps_backend_open(PSBackend *backend, const char *const *paths, size_t count,
                      const char *selected_set, PSLoadCompletion completion, void *context);
 bool ps_backend_inspect(PSBackend *backend, PSLoadCompletion completion, void *context);
+
+// Verifies a saved song against a replacement folder and adopts it stopped at zero.
+// Keeps updated locations in memory without writing the saved file. Failures keep
+// the current song. Uses the same copied-path, admission, and callback rules as Open.
+bool ps_backend_relink(PSBackend *backend, const char *file, const char *replacement_folder,
+                       PSLoadCompletion completion, void *context);
 
 // Uses the same worker and callback lifetime rules as loading. Inspect returns
 // only playback state, without copying tracks or artwork. Commands require a song.

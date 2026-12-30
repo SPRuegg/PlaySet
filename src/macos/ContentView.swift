@@ -42,7 +42,13 @@ struct ContentView: View {
             }
         }
         .alert(item: $workspace.alert) { alert in
-            Alert(title: Text(alert.title), message: Text(alert.message), dismissButton: .default(Text("OK")))
+            if let file = alert.relinkFile {
+                Alert(title: Text(alert.title), message: Text(alert.message),
+                      primaryButton: .default(Text("Relink Stems")) { workspace.relinkStems(for: file) },
+                      secondaryButton: .cancel())
+            } else {
+                Alert(title: Text(alert.title), message: Text(alert.message), dismissButton: .default(Text("OK")))
+            }
         }
     }
 }

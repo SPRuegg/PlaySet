@@ -23,11 +23,10 @@ void detail::restore_song_mixer(Transport &transport, const SongConfiguration &s
   transport.set_master_muted(song.master.muted);
 }
 
-std::unique_ptr<Transport> restore_song_configuration(
-    const SongConfiguration &song, Transport::OutputFactory output, VolumeSmoothing smoothing) {
-  detail::validate_song_configuration(song);
+namespace {
+PreparedSong prepare_saved_sources(const SongConfiguration &song,
+                                  std::vector<detail::FingerprintSourceVersion> &versions) {
   const auto folder = std::filesystem::canonical(song.stem_folder);
-  std::vector<detail::FingerprintSourceVersion> versions;
   versions.reserve(song.tracks.size());
   for (const auto &track : song.tracks) {
     detail::FingerprintSource source(folder / track.file);
@@ -68,9 +67,29 @@ std::unique_ptr<Transport> restore_song_configuration(
       throw std::runtime_error("A track does not match its saved fingerprint: " + song.tracks[i].file.string());
   }
 
+  return prepared;
+}
+}
+
+std::unique_ptr<Transport> restore_song_configuration(
+    const SongConfiguration &song, Transport::OutputFactory output, VolumeSmoothing smoothing) {
+  detail::validate_song_configuration(song);
+  std::vector<detail::FingerprintSourceVersion> versions;
+  PreparedSong prepared;
+  try {
+    prepared = prepare_saved_sources(song, versions);
+  } catch (const std::runtime_error &error) {
+    throw SongSourceError(error.what());
+  } catch (const std::invalid_argument &error) {
+    throw SongSourceError(error.what());
+  }
   auto transport = std::make_unique<Transport>(std::move(prepared), std::move(output), smoothing);
   detail::restore_song_mixer(*transport, song);
-  for (const auto &version : versions) version.verify_unchanged();
+  try {
+    for (const auto &version : versions) version.verify_unchanged();
+  } catch (const std::runtime_error &error) {
+    throw SongSourceError(error.what());
+  }
   return transport;
 }
 
