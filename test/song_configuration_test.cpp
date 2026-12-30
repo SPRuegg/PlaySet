@@ -52,7 +52,7 @@ void serialization() {
   require(text == serialize_song_configuration(song) && text.back() == '\n',
           "Serialization is not deterministic or lacks its final newline");
   const auto json = Json::parse(text);
-  require(json.size() == 6 && json.at("schemaVersion") == 1 && json.at("id") == song.id &&
+  require(json.size() == 6 && json.at("schemaVersion") == song_schema_version && json.at("id") == song.id &&
               json.at("stemFolder") == song.stem_folder.generic_string(),
           "Song fields or escaped path text were lost");
   const auto &collection = json.at("fingerprint");
@@ -88,8 +88,9 @@ void serialization() {
 }
 
 void validation() {
-  for (const auto version : {0U, 2U}) {
+  for (const auto version : {0U, song_schema_version + 1})
     rejects([&](auto &song) { song.schema_version = version; });
+  for (const auto version : {0U, 2U}) {
     rejects([&](auto &song) { song.fingerprint.version = version; });
     rejects([&](auto &song) { song.tracks[0].fingerprint->version = version; });
   }

@@ -1,6 +1,7 @@
 #pragma once
 
 #include "audio/fingerprinting/stem_collection.hpp"
+#include "song_timing.hpp"
 
 #include <cstddef>
 #include <cstdint>
@@ -12,7 +13,7 @@
 
 namespace playset {
 
-inline constexpr std::uint32_t song_schema_version = 1;
+inline constexpr std::uint32_t song_schema_version = 2;
 inline constexpr std::size_t maximum_song_configuration_bytes = 1024 * 1024;
 
 struct SongTrackConfiguration {
@@ -29,6 +30,12 @@ struct SongMasterConfiguration {
   bool muted = false;
 };
 
+struct SongConfigurationTiming {
+  std::optional<std::vector<TempoPoint>> tempo_map;
+  std::optional<std::vector<TimeSignaturePoint>> time_signatures;
+  std::optional<std::vector<SongSection>> sections;
+};
+
 struct SongConfiguration {
   std::uint32_t schema_version = song_schema_version;
   std::string id;
@@ -36,6 +43,7 @@ struct SongConfiguration {
   StemCollectionFingerprint fingerprint;
   std::vector<SongTrackConfiguration> tracks;
   SongMasterConfiguration master;
+  SongConfigurationTiming timing;
 };
 
 // Validates and returns JSON without accessing source audio or writing a file.
