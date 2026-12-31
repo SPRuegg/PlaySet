@@ -62,7 +62,11 @@ The project is inspected again before importing, and the selected set must still
 
 `PSLoadResult` and every pointer reachable from it are valid only during the callback. Copy any strings, arrays, or PNG bytes you want to keep. Do not retain the result pointer or free its fields.
 
-The song summary includes its source, ordered tracks and their settings, duration, sample rate, master settings, stopped state, optional PNG artwork, and timing counts. Warnings are returned separately from errors. The backend also retains the complete imported timing, artwork, and any restored configuration with the loaded transport.
+The song summary includes its source, ordered tracks and their settings, duration, sample rate, master settings, stopped state, optional song name and key, optional PNG artwork, and timing counts. Warnings are returned separately from errors. The backend also retains the complete imported timing, artwork, and any restored configuration with the loaded transport.
+
+`PSSongInfo.name` and `PSSongInfo.key` contain the supplied configuration values, or null when absent. Copy their UTF-8 text during the callback, just like the other strings. The source path remains separate; opening or relinking does not substitute a filename or replacement folder name for the saved label. Stem collections and imports without supplied labels report both values as absent.
+
+In Swift, `LoadedSong.configuredName` and `LoadedSong.key` are independent optional strings copied from the native summary. You can keep them after the callback finishes. `LoadedSong.name` is a display convenience: it uses the configured name when one exists, otherwise it keeps the existing source filename or folder fallback. That fallback does not become stored metadata, and a missing key stays missing.
 
 Use `ps_backend_inspect()` when you need another summary of the current song. It uses the same callback rules and returns `PSLoadStatusEmpty` before a song has loaded.
 
@@ -140,9 +144,9 @@ In Swift, `SongBackend.signalLevels()` waits its turn with the other backend req
 
 A replacement is fully prepared, including its result summary, before the backend exchanges it for the current song. Missing files, invalid collections, fingerprint mismatches, selection requests, or failed preparation leave the previous song owned by the backend.
 
-Saved tempo maps, time-signature changes, sections, and embedded artwork stay with the loaded song, including after relinking. The result summary reports timing counts and supplies the artwork bytes and dimensions just as it does for an imported song. You do not need the original cover file to reopen a saved configuration. Optional collections stay absent when they were not saved.
+Saved names, keys, tempo maps, time-signature changes, sections, and embedded artwork stay with the loaded song, including after relinking. The result summary reports timing counts and supplies the artwork bytes and dimensions just as it does for an imported song. You do not need the original cover file to reopen a saved configuration. Optional values stay absent when they were not saved.
 
-Opening a new song replaces the old timing and artwork too. A song without artwork does not inherit the previous cover. Optional artwork failures leave the imported song usable.
+Opening a new song replaces the old labels, timing, and artwork too. Missing names and keys do not inherit the previous song's values, just as a song without artwork does not inherit its cover. Optional artwork failures leave the imported song usable.
 
 ## Releasing the backend
 

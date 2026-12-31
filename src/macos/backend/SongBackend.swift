@@ -10,6 +10,8 @@ struct LoadedTrack: Sendable {
 
 struct LoadedSong: Sendable {
     let source: URL
+    let configuredName: String?
+    let key: String?
     let tracks: [LoadedTrack]
     let sampleRate: Double
     let duration: Double
@@ -21,6 +23,7 @@ struct LoadedSong: Sendable {
     let sectionCount: Int
 
     var name: String {
+        if let configuredName { return configuredName }
         if ["als", "plsong"].contains(source.pathExtension.lowercased()) {
             return source.deletingPathExtension().lastPathComponent
         }
@@ -29,6 +32,8 @@ struct LoadedSong: Sendable {
 
     init(_ song: PSSongInfo) {
         source = URL(fileURLWithPath: String(cString: song.source))
+        configuredName = song.name.map { String(cString: $0) }
+        key = song.key.map { String(cString: $0) }
         tracks = UnsafeBufferPointer(start: song.tracks, count: song.track_count).map {
             LoadedTrack(id: $0.id, name: String(cString: $0.name), volume: $0.volume,
                         muted: $0.muted, solo: $0.solo)

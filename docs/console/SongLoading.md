@@ -38,7 +38,7 @@ master-volume 0.75
 save
 ```
 
-Opening successfully makes that file the destination for `save`. Your saved song ID, track IDs, and source associations stay the same when you update it. Optional timing, sections, and artwork stay with those settings; missing timing collections are not filled in. `save-as "Another Mix.plsong"` keeps those identities while choosing a different destination for later saves.
+Opening successfully makes that file the destination for `save`. Your saved song ID, track IDs, and source associations stay the same when you update it. Optional name, key, timing, sections, and artwork stay with those settings; missing values are not filled in. `save-as "Another Mix.plsong"` keeps those identities while choosing a different destination for later saves.
 
 Loading itself does not save or delete anything. Opening another song replaces your in-memory edits without an unsaved-changes prompt, so call `save` first when you want to keep them.
 

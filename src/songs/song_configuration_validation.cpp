@@ -30,6 +30,9 @@ bool contains_null(const std::filesystem::path &path) {
 void validate_song_configuration(const SongConfiguration &song) {
   if (song.schema_version < 1 || song.schema_version > song_schema_version)
     throw std::invalid_argument("Unsupported song configuration schema version.");
+  if (song.schema_version < 4 && (song.name || song.key))
+    throw std::invalid_argument("Song names and keys require song schema version 4.");
+  validate_song_metadata(song.name, song.key);
   validate_id(song.id);
   if (!song.stem_folder.is_absolute() || contains_null(song.stem_folder))
     throw std::invalid_argument("The stem folder must be an absolute path without null characters.");

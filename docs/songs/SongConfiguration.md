@@ -28,7 +28,7 @@ const auto configuration = playset::parse_song_configuration(text);
 
 Pass the complete JSON text. You get a validated configuration back, including its original IDs, track order, fingerprints, and requested mixer settings. Reading does not generate IDs or fill in missing fields. The source folder can be missing; this step only checks the document.
 
-You can change whitespace or the order of fields inside an object. The source and mixer fields are required. Timing is optional, and you can supply its collections independently. Extra fields or duplicate keys are rejected. Values must have their expected types: for example, mute takes `true` or `false`, rather than `0`, `1`, or a string. Volumes can use integer or decimal numbers, while versions and counts require integers.
+You can change whitespace or the order of fields inside an object. The source and mixer fields are required. Name, key, artwork, and timing are optional, and you can supply them independently. Extra fields or duplicate keys are rejected. Values must have their expected types: for example, mute takes `true` or `false`, rather than `0`, `1`, or a string. Volumes can use integer or decimal numbers, while versions and counts require integers.
 
 Malformed JSON, invalid UTF-8, trailing content, unsupported versions, and invalid configuration values throw `std::invalid_argument`. Comments are not accepted. Both reading and serialization limit the JSON to 2 MiB (`maximum_song_configuration_bytes`); reading also rejects raw null bytes and excessive nesting. An escaped null character in a path is rejected by path validation.
 
@@ -40,7 +40,7 @@ Declared in `src/songs/song_configuration.hpp`:
 
 | C++ field | JSON field | What it keeps |
 | --- | --- | --- |
-| `SongConfiguration::schema_version` | `schemaVersion` | The document format version, currently `3`. Versions `1` and `2` remain readable. |
+| `SongConfiguration::schema_version` | `schemaVersion` | The document format version, currently `4`. Versions `1`, `2`, and `3` remain readable. |
 | `SongConfiguration::id` | `id` | A stable identifier for this song configuration. |
 | `SongConfiguration::stem_folder` | `stemFolder` | The absolute path to the original source folder. |
 | `SongConfiguration::fingerprint` | `fingerprint` | The collection version, included stem count, and digest. |
@@ -48,12 +48,40 @@ Declared in `src/songs/song_configuration.hpp`:
 | `SongConfiguration::master` | `master` | The requested volume and mute state for the whole mix. |
 | `SongConfiguration::timing` | `timing` | Optional tempo map, time signatures, and sections. Omitted when none are supplied. |
 | `SongConfiguration::artwork` | `artwork` | Optional PNG bytes and their dimensions. Omitted when no artwork is supplied. |
+| `SongConfiguration::name` | `name` | An optional song name, kept exactly as supplied. |
+| `SongConfiguration::key` | `key` | An optional musical key label, kept exactly as supplied. |
 
 The song ID identifies the configuration; the collection fingerprint identifies its sampled musical stems. Two configurations can use the same audio while keeping different IDs and settings.
 
 You supply the IDs yourself. Serialization does not generate or replace them. Keep a song's ID stable when saving it again, and assign a different ID when creating a separate configuration.
 
-Timing uses the same playback-relative positions as the imported song. Saving does not shift those positions, rebuild sections, or generate missing timing. There is no song name, key, or current playback position in the format.
+Timing uses the same playback-relative positions as the imported song. Saving does not shift those positions, rebuild sections, or generate missing timing. The current playback position is not stored.
+
+## Optional name and key
+
+From version `4` onward, you can supply a song name, a musical key, or both:
+
+```cpp
+configuration.name = "Example Song";
+configuration.key = "D♭ major";
+```
+
+They become optional top-level JSON strings:
+
+```json
+"name": "Example Song",
+"key": "D♭ major"
+```
+
+Leave either value unset when it is unknown. Reading keeps it absent rather than guessing from a filename, folder name, or audio content. A name or key does not require timing information or artwork. Clearing the optional value leaves its field out of the JSON; `null` and empty strings are rejected.
+
+Both values must be nonblank, single-line UTF-8 text. Control characters and Unicode line or paragraph separators are rejected. A value made entirely of whitespace is also rejected, including Unicode spaces. Other text is kept exactly as supplied, including surrounding spaces; nothing is trimmed, reformatted, or normalized.
+
+Names can use at most 1,024 UTF-8 bytes (`maximum_song_name_bytes`), and keys at most 64 (`maximum_song_key_bytes`). These limits count bytes rather than displayed characters, so a symbol such as `♯` takes three bytes.
+
+The key is a label at this stage. You can keep notation such as `C#`, `D♭`, `F♯ minor`, or `B-flat major` without converting between spellings. It does not transpose audio, change timing, or affect stem fingerprints or mixer settings.
+
+Versions `1` through `3` remain valid without these fields. They cannot contain a name or key; set `schema_version` to `song_schema_version` before adding either value to an older configuration. Reading an old document does not upgrade it or invent a name or key.
 
 ## Optional timing
 
@@ -176,7 +204,7 @@ This example shows one musical stem and one guide. The digest values illustrate 
 
 ```json
 {
-  "schemaVersion": 3,
+  "schemaVersion": 4,
   "id": "eb277073-0546-48df-9040-cf4af075df63",
   "stemFolder": "/Music/Example Song/MultiTracks",
   "fingerprint": {
@@ -220,7 +248,7 @@ You can read or serialize between 1 and 256 tracks, counting references. Track I
 
 The stem folder must be an absolute path. Each track file must be a single WAV or M4A filename, with no parent path. Extensions ignore letter case. Paths cannot contain null characters, and their text must be valid UTF-8 when encoded as JSON.
 
-Track and master volumes must be finite values between `0` and `1`, inclusive. NaN and infinity are rejected rather than silently becoming JSON `null` values. Reading and serialization accept schema versions `1`, `2`, and `3` and the current individual and collection fingerprint versions. New configurations default to version `3`. Reading an older configuration keeps its version and does not add missing metadata. Set `schema_version` to `song_schema_version` before adding metadata that needs a newer format.
+Track and master volumes must be finite values between `0` and `1`, inclusive. NaN and infinity are rejected rather than silently becoming JSON `null` values. Reading and serialization accept schema versions `1` through `4` and the current individual and collection fingerprint versions. New configurations default to version `4`. Reading an older configuration keeps its version and does not add missing metadata. Set `schema_version` to `song_schema_version` before adding metadata that needs a newer format.
 
 Reading and serialization do not check whether the folder or files exist, verify the audio, or confirm that the collection digest agrees with its individual digests. They also do not require matching formats or sample rates. Those checks belong to source preparation and verification; these functions work with the configuration you supply.
 
@@ -235,3 +263,5 @@ The module uses [JSON for Modern C++](https://json.nlohmann.me/integration/cmake
 `test/song_timing_configuration_test.cpp` checks tempo ramps, simultaneous tempo points, time-signature changes, section identity and repeated names, partial timing, version `1` compatibility, invalid timing or JSON fields, and conversion between saved and runtime timing without inventing missing collections.
 
 `test/song_artwork_configuration_test.cpp` checks PNG byte preservation, standard Base64 encoding, malformed images and fields, older formats, artwork independence from song settings, and image and document size limits. Images are generated during the tests.
+
+`test/song_metadata_configuration_test.cpp` checks independent optional names and keys, exact text preservation, older document versions, invalid fields and text, byte limits, and unchanged identity, fingerprints, track order, and mixer settings. These tests do not need source audio.

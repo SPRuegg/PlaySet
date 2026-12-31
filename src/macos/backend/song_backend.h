@@ -42,6 +42,9 @@ typedef struct PSSongInfo {
   size_t tempo_point_count;
   size_t time_signature_count;
   size_t section_count;
+  // Supplied song metadata; null when absent. Copy text during the callback.
+  const char *name;
+  const char *key;
 } PSSongInfo;
 
 typedef struct PSLoadResult {

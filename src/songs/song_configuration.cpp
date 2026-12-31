@@ -33,6 +33,8 @@ std::string serialize_song_configuration(const SongConfiguration &song) {
                        {"digest", song.fingerprint.hex_digest()}}},
       {"tracks", std::move(tracks)},
       {"master", {{"volume", song.master.volume}, {"mute", song.master.muted}}}};
+  if (song.name) document["name"] = *song.name;
+  if (song.key) document["key"] = *song.key;
   Json timing = Json::object();
   if (song.timing.tempo_map) {
     auto &points = timing["tempoMap"] = Json::array();

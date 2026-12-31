@@ -290,6 +290,68 @@ void timing() {
   require(loaded.transport->snapshot().status == TransportStatus::paused && loaded.output_count == 1,
           "A failed timing capture changed playback or recreated its output");
 }
+
+void metadata() {
+  Loaded loaded;
+  auto &transport = *loaded.transport;
+  SongConfigurationCapture initial(transport, loaded.folder.path);
+  const auto baseline = initial.capture();
+  require(!baseline.name && !baseline.key, "New stem capture invented a name or key");
+  auto supplied = baseline;
+  supplied.name = "  Song \"One\" Ω  ";
+  supplied.key = "F♯ minor";
+  const auto expected = supplied;
+  SongConfigurationCapture continuing(transport, supplied);
+  supplied.name = "Changed caller copy";
+  supplied.key.reset();
+  transport.play();
+  transport.seek(0.25);
+  transport.set_track_volume(0, 0.625);
+  transport.set_master_muted(true);
+  auto edited = expected;
+  edited.tracks[0].volume = 0.625;
+  edited.master.muted = true;
+  auto result = continuing.capture();
+  require(serialize_song_configuration(result) == serialize_song_configuration(edited),
+          "Capture lost supplied text, independent ownership, fingerprints, or live settings");
+  result.name.reset();
+  result.key = "Different returned copy";
+  transport.pause();
+  require(serialize_song_configuration(continuing.capture()) == serialize_song_configuration(edited),
+          "Editing a returned configuration changed stored name or key");
+  const auto source = loaded.folder.path / "Bass.wav";
+  const auto held = loaded.folder.path / "Held";
+  fs::rename(source, held);
+  rejects([&] { (void)continuing.capture(); });
+  fs::rename(held, source);
+  require(serialize_song_configuration(continuing.capture()) == serialize_song_configuration(edited),
+          "Failed capture changed retained metadata");
+  for (const bool name_only : {true, false}) {
+    auto partial = expected;
+    if (name_only) partial.key.reset();
+    else partial.name.reset();
+    SongConfigurationCapture independent(transport, partial);
+    const auto captured = independent.capture();
+    require(captured.name == partial.name && captured.key == partial.key &&
+                !captured.timing.tempo_map && !captured.artwork,
+            "Capture required companion metadata, timing, or artwork");
+  }
+  for (const bool invalid_name : {true, false}) {
+    auto invalid = expected;
+    if (invalid_name) invalid.name = "";
+    else invalid.key = "C\nminor";
+    rejects([&] { SongConfigurationCapture rejected(transport, invalid); });
+  }
+  transport.stop();
+  auto legacy = baseline;
+  legacy.schema_version = 1;
+  SongConfigurationCapture legacy_capture(transport, legacy);
+  const auto legacy_result = legacy_capture.capture();
+  require(!legacy_result.name && !legacy_result.key && legacy_result.schema_version == song_schema_version,
+          "Capturing an older configuration invented metadata or failed to use the current schema");
+  require(transport.snapshot().status == TransportStatus::stopped && loaded.output_count == 1,
+          "Metadata capture or validation recreated playback output");
+}
 }
 
 int main(int argc, char *argv[]) {
@@ -302,6 +364,7 @@ int main(int argc, char *argv[]) {
     else if (test == "restored_identity") restored_identity();
     else if (test == "timing") timing();
     else if (test == "artwork") artwork();
+    else if (test == "metadata") metadata();
     else throw std::runtime_error("Unknown song capture test case");
   } catch (const std::exception &error) {
     std::cerr << error.what() << '\n';
