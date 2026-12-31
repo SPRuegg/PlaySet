@@ -28,7 +28,7 @@ bool contains_null(const std::filesystem::path &path) {
 }
 
 void validate_song_configuration(const SongConfiguration &song) {
-  if (song.schema_version != song_schema_version)
+  if (song.schema_version != 1 && song.schema_version != song_schema_version)
     throw std::invalid_argument("Unsupported song configuration schema version.");
   validate_id(song.id);
   if (!song.stem_folder.is_absolute() || contains_null(song.stem_folder))
@@ -64,6 +64,9 @@ void validate_song_configuration(const SongConfiguration &song) {
   }
   if (included_count == 0 || included_count != song.fingerprint.stem_count)
     throw std::invalid_argument("Collection stem count must match tracks with individual fingerprints.");
+  if (song.schema_version == 1 && (song.timing.tempo_map || song.timing.time_signatures || song.timing.sections))
+    throw std::invalid_argument("Timing metadata requires song schema version 2.");
+  validate_song_configuration_timing(song.timing);
 }
 
 } // namespace playset::detail

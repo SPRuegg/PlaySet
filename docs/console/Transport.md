@@ -42,8 +42,8 @@ If the saved song’s source folder has moved, start with `--relink <song.plsong
 | `open <path>` | Open a saved song configuration, stopped at the beginning. |
 | `import <path> [set-file]` | Import a Live Set or project folder, stopped at the beginning. Supply a filename when the folder contains several sets. |
 | `artwork` | Inspect the imported cover's dimensions and PNG byte count. |
-| `timing` | Inspect the imported tempo and time signatures. |
-| `sections` | Inspect the derived song sections and their boundaries. |
+| `timing` | Inspect the loaded song's tempo and time signatures. |
+| `sections` | Inspect the loaded song's sections and their boundaries. |
 | `save-as <path>` | Save the current song configuration and use that destination for later saves. |
 | `save` | Update the last successfully chosen destination. |
 | `help` | Show the command list again. |
@@ -206,6 +206,6 @@ You can supply string streams instead when you want to send a prepared sequence 
 
 The function prints help, reads one command at a time, and returns when you enter `quit` or reach the end of the input. A rejected command writes an error and lets you continue. `help` prints the command list, Open, Relink, and Save commands print their file paths, and other successful commands report the current transport status.
 
-When you supply a transport pointer, a successful Open, Import, or Relink replaces that pointer with the newly loaded transport. A failed request leaves it unchanged. Returning from this overload does not reset settings or stop playback. The pointer must initially hold a loaded transport; keep it and your streams alive throughout the call, and use the transport's control thread. `run_relink_console()` starts with verified replacement sources and remembers the supplied saved file as its save destination. Both path-based entry points own their transport and release it when the console returns. Startup failures throw to the caller before entering the command loop. Imported timing and artwork belong to that console invocation; use the import API directly when another caller needs to retain it.
+When you supply a transport pointer, a successful Open, Import, or Relink replaces that pointer with the newly loaded transport. A failed request leaves it unchanged. Returning from this overload does not reset settings or stop playback. The pointer must initially hold a loaded transport; keep it and your streams alive throughout the call, and use the transport's control thread. `run_relink_console()` starts with verified replacement sources and remembers the supplied saved file as its save destination. Both path-based entry points own their transport and release it when the console returns. Startup failures throw to the caller before entering the command loop. Timing and artwork belong to that console invocation. Use the import API for an imported result, or `restore_song_timing(configuration.timing)` for a saved configuration when another caller needs its timing.
 
 `main.cpp` handles startup arguments and chooses the console or inspection commands. The console handles command parsing and display; playback handles audio, track settings, and smoothing. The songs module handles configuration capture, reading, verification, restoration, and saving. The console keeps its capture object and destination for the current song during one invocation, then releases them when it returns. Playback and the song file APIs can also be used without the console.

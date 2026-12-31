@@ -1,6 +1,6 @@
 # Relinking a song configuration
 
-`relink_song_configuration()` lets you use a replacement stem folder without requiring the original folder to be available. It verifies the replacement and returns a copy of your configuration with the new folder and filenames. Your song ID, track IDs, track order, fingerprints, and mixer settings stay the same.
+`relink_song_configuration()` lets you use a replacement stem folder without requiring the original folder to be available. It verifies the replacement and returns a copy of your configuration with the new folder and filenames. Your song ID, track IDs, track order, fingerprints, mixer settings, and optional timing stay the same.
 
 ## Definition
 
@@ -83,11 +83,11 @@ Keep your current song until this call succeeds, then adopt the returned configu
 
 ## Keeping changes separate from saving
 
-The input configuration and saved file are not modified. A failed check throws without returning a partial configuration or writing anything. Successful relinking only changes the returned copy's `stem_folder` and track filenames.
+The input configuration and saved file are not modified. A failed check throws without returning a partial configuration or writing anything. Successful relinking only changes the returned copy's `stem_folder` and track filenames. Tempo points, time-signature changes, section IDs, repeated names, order, and boundaries stay as saved; relinking does not shift or rebuild them.
 
 Keep that copy in memory until you explicitly save it with `save_song_configuration()`. Relinking does not update the original file automatically.
 
-For playback edits, create a `SongConfigurationCapture` using the returned transport and configuration. Passing the configuration preserves the persistent song and track IDs and binds future saves to the new filenames. Capture the current mixer settings when you save, rather than writing an earlier copy of those settings.
+For playback edits, create a `SongConfigurationCapture` using the returned transport and configuration. Passing the configuration preserves the persistent song and track IDs and optional timing, and binds future saves to the new filenames. Capture the current mixer settings when you save, rather than writing an earlier copy of those settings.
 
 Before opening the replacement readers, the operation records every file's identity, size, and modification and change timestamps. It checks those records after fingerprinting and assignment, including the unhashed references. A file replaced or changed during the operation rejects the result. This is not a continuous check on files after the call returns.
 

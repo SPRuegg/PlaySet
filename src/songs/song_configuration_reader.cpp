@@ -13,12 +13,18 @@ namespace playset {
 namespace {
 using Json = nlohmann::json;
 
-void require_fields(const Json &value, std::initializer_list<const char *> fields) {
-  if (!value.is_object() || value.size() != fields.size())
+void require_fields(const Json &value, std::initializer_list<const char *> fields,
+                    std::initializer_list<const char *> optional_fields = {}) {
+  if (!value.is_object())
     throw std::invalid_argument("Song configuration fields are missing or unsupported.");
   for (const auto *field : fields)
     if (!value.contains(field))
       throw std::invalid_argument(std::string("Missing song configuration field: ") + field);
+  auto expected = fields.size();
+  for (const auto *field : optional_fields)
+    if (value.contains(field)) ++expected;
+  if (value.size() != expected)
+    throw std::invalid_argument("Song configuration fields are missing or unsupported.");
 }
 
 std::uint32_t unsigned_integer(const Json &value) {
@@ -61,6 +67,57 @@ StemFingerprint individual_fingerprint(const Json &value) {
   return {unsigned_integer(value.at("version")), digest_field(value.at("digest"))};
 }
 
+double timing_number(const Json &value) {
+  if (!value.is_number()) throw std::invalid_argument("Song timing values must be numbers.");
+  return value.get<double>();
+}
+
+void require_timing_array(const Json &value) {
+  if (!value.is_array() || value.size() > maximum_timing_points)
+    throw std::invalid_argument("Song timing collections must be arrays with at most 100000 entries.");
+}
+
+SongConfigurationTiming read_timing(const Json &value) {
+  require_fields(value, {}, {"tempoMap", "timeSignatures", "sections"});
+  if (value.empty()) throw std::invalid_argument("Song timing requires at least one timing collection.");
+  SongConfigurationTiming timing;
+  if (value.contains("tempoMap")) {
+    const auto &points = value.at("tempoMap");
+    require_timing_array(points);
+    timing.tempo_map.emplace();
+    for (const auto &point : points) {
+      require_fields(point, {"beat", "bpm", "interpolation"});
+      const auto interpolation = text_field(point.at("interpolation"));
+      if (interpolation != "step" && interpolation != "linear")
+        throw std::invalid_argument("Song tempo interpolation must be step or linear.");
+      timing.tempo_map->push_back({timing_number(point.at("beat")), timing_number(point.at("bpm")),
+                                  interpolation == "step" ? TempoInterpolation::step : TempoInterpolation::linear});
+    }
+  }
+  if (value.contains("timeSignatures")) {
+    const auto &points = value.at("timeSignatures");
+    require_timing_array(points);
+    timing.time_signatures.emplace();
+    for (const auto &point : points) {
+      require_fields(point, {"beat", "numerator", "denominator"});
+      timing.time_signatures->push_back({timing_number(point.at("beat")),
+                                         unsigned_integer(point.at("numerator")),
+                                         unsigned_integer(point.at("denominator"))});
+    }
+  }
+  if (value.contains("sections")) {
+    const auto &sections = value.at("sections");
+    require_timing_array(sections);
+    timing.sections.emplace();
+    for (const auto &section : sections) {
+      require_fields(section, {"id", "name", "startSeconds", "endSeconds"});
+      timing.sections->push_back({text_field(section.at("id")), text_field(section.at("name")),
+                                  timing_number(section.at("startSeconds")), timing_number(section.at("endSeconds"))});
+    }
+  }
+  return timing;
+}
+
 Json read_json(std::string_view text) {
   if (text.empty() || text.size() > maximum_song_configuration_bytes || text.find('\0') != text.npos)
     throw std::invalid_argument("Song JSON must be nonempty, at most 1 MiB, and contain no raw null bytes.");
@@ -81,11 +138,16 @@ Json read_json(std::string_view text) {
 SongConfiguration parse_song_configuration(std::string_view text) {
   try {
     const auto document = read_json(text);
-    require_fields(document, {"schemaVersion", "id", "stemFolder", "fingerprint", "tracks", "master"});
+    require_fields(document, {"schemaVersion", "id", "stemFolder", "fingerprint", "tracks", "master"}, {"timing"});
     SongConfiguration song;
     song.schema_version = unsigned_integer(document.at("schemaVersion"));
-    if (song.schema_version != song_schema_version)
+    if (song.schema_version != 1 && song.schema_version != song_schema_version)
       throw std::invalid_argument("Unsupported song configuration schema version.");
+    if (document.contains("timing")) {
+      if (song.schema_version == 1)
+        throw std::invalid_argument("Timing metadata requires song schema version 2.");
+      song.timing = read_timing(document.at("timing"));
+    }
     song.id = text_field(document.at("id"));
     song.stem_folder = text_field(document.at("stemFolder"));
     const auto &collection = document.at("fingerprint");

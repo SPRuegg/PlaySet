@@ -1,6 +1,6 @@
 # Song configuration
 
-`SongConfiguration` describes the source stems and mixer settings you want to keep for one song. A `.plsong` document stores those values as JSON, while the audio stays in its original folder.
+`SongConfiguration` describes the source stems, mixer settings, and optional timing you want to keep for one song. A `.plsong` document stores those values as JSON, while the audio stays in its original folder.
 
 You can turn a configuration into JSON with `serialize_song_configuration()` and read it back with `parse_song_configuration()`. Neither function reads audio, writes a file, or changes playback.
 
@@ -28,7 +28,7 @@ const auto configuration = playset::parse_song_configuration(text);
 
 Pass the complete JSON text. You get a validated configuration back, including its original IDs, track order, fingerprints, and requested mixer settings. Reading does not generate IDs or fill in missing fields. The source folder can be missing; this step only checks the document.
 
-You can change whitespace or the order of fields inside an object. Every field in the format is required, and extra fields or duplicate keys are rejected. Values must have their expected types: for example, mute takes `true` or `false`, rather than `0`, `1`, or a string. Volumes can use integer or decimal numbers, while versions and counts require integers.
+You can change whitespace or the order of fields inside an object. The source and mixer fields are required. Timing is optional, and you can supply its collections independently. Extra fields or duplicate keys are rejected. Values must have their expected types: for example, mute takes `true` or `false`, rather than `0`, `1`, or a string. Volumes can use integer or decimal numbers, while versions and counts require integers.
 
 Malformed JSON, invalid UTF-8, trailing content, unsupported versions, and invalid configuration values throw `std::invalid_argument`. Comments are not accepted. Both reading and serialization limit the JSON to 1 MiB (`maximum_song_configuration_bytes`); reading also rejects raw null bytes and excessive nesting. An escaped null character in a path is rejected by path validation.
 
@@ -40,18 +40,84 @@ Declared in `src/songs/song_configuration.hpp`:
 
 | C++ field | JSON field | What it keeps |
 | --- | --- | --- |
-| `SongConfiguration::schema_version` | `schemaVersion` | The document format version, currently `1`. |
+| `SongConfiguration::schema_version` | `schemaVersion` | The document format version, currently `2`. Version `1` files remain readable. |
 | `SongConfiguration::id` | `id` | A stable identifier for this song configuration. |
 | `SongConfiguration::stem_folder` | `stemFolder` | The absolute path to the original source folder. |
 | `SongConfiguration::fingerprint` | `fingerprint` | The collection version, included stem count, and digest. |
 | `SongConfiguration::tracks` | `tracks` | The source association and requested settings for every track, including references. |
 | `SongConfiguration::master` | `master` | The requested volume and mute state for the whole mix. |
+| `SongConfiguration::timing` | `timing` | Optional tempo map, time signatures, and sections. Omitted when none are supplied. |
 
 The song ID identifies the configuration; the collection fingerprint identifies its sampled musical stems. Two configurations can use the same audio while keeping different IDs and settings.
 
 You supply the IDs yourself. Serialization does not generate or replace them. Keep a song's ID stable when saving it again, and assign a different ID when creating a separate configuration.
 
-There is no song name, key, tempo, playback position, or arrangement in this format. The document holds source references and mixer configuration.
+Timing uses the same playback-relative positions as the imported song. Saving does not shift those positions, rebuild sections, or generate missing timing. There is no song name, key, or current playback position in the format.
+
+## Optional timing
+
+`SongConfigurationTiming` uses the point and section types from [SongTiming](SongTiming.md). Each collection has its own `std::optional`, so a missing tempo map does not turn into a guessed tempo or prevent you from keeping sections.
+
+```cpp
+configuration.timing.tempo_map = std::vector<playset::TempoPoint>{
+    {0, 120, playset::TempoInterpolation::linear},
+    {16, 90}
+};
+configuration.timing.time_signatures = std::vector<playset::TimeSignaturePoint>{
+    {0, 4, 4}, {16, 7, 8}
+};
+configuration.timing.sections = std::vector<playset::SongSection>{
+    {"section-0", "Verse", 0, 8},
+    {"section-1", "Chorus", 8, 16},
+    {"section-2", "Verse", 16, 24}
+};
+```
+
+In version `2`, these become an optional `timing` object:
+
+```json
+"timing": {
+  "tempoMap": [
+    {"beat": 0, "bpm": 120, "interpolation": "linear"},
+    {"beat": 16, "bpm": 90, "interpolation": "step"}
+  ],
+  "timeSignatures": [
+    {"beat": 0, "numerator": 4, "denominator": 4},
+    {"beat": 16, "numerator": 7, "denominator": 8}
+  ],
+  "sections": [
+    {"id": "section-0", "name": "Verse", "startSeconds": 0, "endSeconds": 8},
+    {"id": "section-1", "name": "Chorus", "startSeconds": 8, "endSeconds": 16},
+    {"id": "section-2", "name": "Verse", "startSeconds": 16, "endSeconds": 24}
+  ]
+}
+```
+
+You can omit any of these three collections. Leave the entire `timing` object out when you have none. Use an empty `sections` array when you explicitly have no sections; an empty tempo or time-signature map is invalid because it supplies no initial value. `null` is not a substitute for an omitted collection. Version `1` does not accept the `timing` field.
+
+Beats count quarter notes from playback time zero. Section boundaries use seconds from that same starting point. Neither reading nor writing sorts, rounds, or moves these values.
+
+When you supply a tempo map, it must start at beat zero and stay in beat order, with finite, positive BPM. `step` holds a tempo until the next point; `linear` changes it evenly across the beats leading to that point. Two points can share a beat to keep the incoming end of a ramp and a different outgoing tempo. The last point must use `step`, since no later point defines another ramp.
+
+A supplied time-signature map also starts at beat zero. Later changes use distinct, increasing beats. Numerators range from `1` through `99`, and supported denominators are `1`, `2`, `4`, `8`, and `16`, matching the imported timing representation.
+
+Sections keep their original IDs, names, order, and boundaries. IDs must be unique, but names can repeat. IDs and names must contain some non-whitespace text and no null characters. Boundaries must be finite and nonnegative, with the end after the start. Sections can start after zero and have gaps, but cannot overlap or arrive out of order. Raw locators are not stored separately from sections.
+
+Each collection supports at most 100,000 entries, and the whole document still has the 1 MiB limit. These checks validate the supplied values without opening audio. Checking whether a boundary fits the actual audio duration requires the source audio; the JSON functions do not perform that check.
+
+## Using saved timing
+
+Use `restore_song_timing()` when you want the saved values as a `SongTiming`:
+
+```cpp
+const auto timing = playset::restore_song_timing(configuration.timing);
+```
+
+You receive `std::nullopt` when no timing collection was supplied. Otherwise, the returned value holds independent copies of the available points and sections. Missing collections appear as empty vectors in this runtime view; no tempo, meter, section, or raw locator is invented. Invalid values throw `std::invalid_argument`.
+
+Keep the configuration alongside that view when saving again. It remembers whether a collection was omitted or explicitly empty. [SongConfigurationCapture](SongConfigurationCapture.md#keeping-imported-timing) keeps that distinction when you continue a saved configuration and capture new mixer settings.
+
+For imported `SongTiming`, `capture_song_timing()` copies its nonempty tempo, time-signature, and section collections into `SongConfigurationTiming`. Empty runtime collections are left out, and raw locators are not copied. Both helpers are part of `PlaySet::Songs` and do not access audio or change playback.
 
 ## Track identity and settings
 
@@ -88,7 +154,7 @@ This example shows one musical stem and one guide. The digest values illustrate 
 
 ```json
 {
-  "schemaVersion": 1,
+  "schemaVersion": 2,
   "id": "eb277073-0546-48df-9040-cf4af075df63",
   "stemFolder": "/Music/Example Song/MultiTracks",
   "fingerprint": {
@@ -132,7 +198,7 @@ You can read or serialize between 1 and 256 tracks, counting references. Track I
 
 The stem folder must be an absolute path. Each track file must be a single WAV or M4A filename, with no parent path. Extensions ignore letter case. Paths cannot contain null characters, and their text must be valid UTF-8 when encoded as JSON.
 
-Track and master volumes must be finite values between `0` and `1`, inclusive. NaN and infinity are rejected rather than silently becoming JSON `null` values. This initial implementation accepts schema version `1` and the current individual and collection fingerprint versions.
+Track and master volumes must be finite values between `0` and `1`, inclusive. NaN and infinity are rejected rather than silently becoming JSON `null` values. Reading and serialization accept schema versions `1` and `2` and the current individual and collection fingerprint versions. New configurations default to version `2`. Reading a version `1` configuration keeps its version and does not add timing; change its `schema_version` to `song_schema_version` before supplying timing.
 
 Reading and serialization do not check whether the folder or files exist, verify the audio, or confirm that the collection digest agrees with its individual digests. They also do not require matching formats or sample rates. Those checks belong to source preparation and verification; these functions work with the configuration you supply.
 
@@ -143,3 +209,5 @@ The module uses [JSON for Modern C++](https://json.nlohmann.me/integration/cmake
 `test/song_configuration_test.cpp` checks JSON fields and escaping, decimal precision, independent mixer settings, reference records, stable IDs, duplicate audio, version rejection, invalid paths and volumes, and track-count limits. These tests construct their configurations in memory and do not require source audio or a running transport.
 
 `test/song_reader_test.cpp` checks reading those values back, field order and whitespace, required fields and types, invalid digests and versions, duplicate keys, malformed JSON, and size limits. It also checks reading saved files. All fixtures are created during the tests.
+
+`test/song_timing_configuration_test.cpp` checks tempo ramps, simultaneous tempo points, time-signature changes, section identity and repeated names, partial timing, version `1` compatibility, invalid timing or JSON fields, and conversion between saved and runtime timing without inventing missing collections.
