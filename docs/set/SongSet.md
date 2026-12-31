@@ -19,6 +19,23 @@ You supply the configuration separately, after using the existing loading or cap
 
 Adding an entry does not open files, verify fingerprints, or start playback. You are responsible for preparing the configuration from the supplied source before adding it. If validation or storing the new entry fails, the existing entries and their order stay unchanged.
 
+## Adding and activating together
+
+Use `add_and_activate(source, configuration)` when the new entry should become the active song as part of the same operation:
+
+```cpp
+const auto configuration = playset::read_song_configuration(file);
+const auto entry_id = set.add_and_activate(file, configuration);
+```
+
+The source and configuration follow the same rules as `add()`. This operation also opens and verifies the recorded stems and prepares stopped playback at the beginning. It appends the entry only after preparation succeeds, then retains the outgoing song's current mixer settings and switches to the new entry. Existing entries keep their order, identities, and independent settings.
+
+If the configuration, source verification, output setup, or entry storage fails, you receive an exception without an extra entry appearing in the set. Your current song stays active with its live settings and position, and a playing song keeps playing. Failed attempts do not consume an entry ID or update the outgoing entry's stored settings.
+
+You can add the same song again through this operation. It receives a separate entry ID and the supplied configuration values, while the previous occurrence keeps its own edits. The set releases the previous playback resources after a successful switch; it does not keep every entry's audio buffered.
+
+Like activation, this operation performs blocking preparation on the set's control thread. Saving the configuration remains a separate operation.
+
 ## Identity and independent settings
 
 Each `SetEntry` holds three things:

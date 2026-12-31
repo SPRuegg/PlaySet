@@ -41,7 +41,27 @@ void SongSet::activate(SetEntryId id) {
   auto replacement = restore_song_configuration(selected->configuration, output_, smoothing_,
                                                  SongSourceScope::configured_tracks);
 
-  if (retained) current->configuration = std::move(*retained);
+  commit_activation(id, std::move(replacement), std::move(retained));
+}
+
+SetEntryId SongSet::add_and_activate(SetEntrySource source, SongConfiguration configuration) {
+  validate_source(source);
+  std::optional<SongConfiguration> retained;
+  if (transport_) retained = retain_mixer(entry(*active_id_).configuration, *transport_);
+  auto replacement = restore_song_configuration(configuration, output_, smoothing_,
+                                                 SongSourceScope::configured_tracks);
+  const auto id = add(std::move(source), std::move(configuration));
+  commit_activation(id, std::move(replacement), std::move(retained));
+  return id;
+}
+
+void SongSet::commit_activation(SetEntryId id, std::unique_ptr<Transport> replacement,
+                                std::optional<SongConfiguration> retained) noexcept {
+  if (retained) {
+    const auto current = std::find_if(entries_.begin(), entries_.end(),
+                                     [this](const auto &entry) { return active_id_ == entry.id; });
+    current->configuration = std::move(*retained);
+  }
   transport_.swap(replacement);
   active_id_ = id;
 }

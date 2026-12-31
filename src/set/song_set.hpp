@@ -31,6 +31,7 @@ public:
   SongSet(const SongSet &) = delete;
   SongSet &operator=(const SongSet &) = delete;
   [[nodiscard]] SetEntryId add(SetEntrySource source, SongConfiguration configuration);
+  [[nodiscard]] SetEntryId add_and_activate(SetEntrySource source, SongConfiguration configuration);
   [[nodiscard]] std::span<const SetEntry> entries() const noexcept;
   [[nodiscard]] const SetEntry &entry(SetEntryId id) const;
   void move(SetEntryId id, std::size_t position);
@@ -41,6 +42,9 @@ public:
   [[nodiscard]] const Transport *transport() const noexcept;
 
 private:
+  static void validate_source(const SetEntrySource &source);
+  void commit_activation(SetEntryId id, std::unique_ptr<Transport> replacement,
+                         std::optional<SongConfiguration> retained) noexcept;
   Transport::OutputFactory output_;
   VolumeSmoothing smoothing_;
   std::vector<SetEntry> entries_;

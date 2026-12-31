@@ -13,7 +13,12 @@ void validate_path(const std::filesystem::path &path) {
     throw std::invalid_argument("A set entry source requires an absolute path without null characters.");
 }
 
-void validate_source(const SetEntrySource &source) {
+static_assert(std::is_nothrow_move_constructible_v<SetEntry> &&
+              std::is_nothrow_move_assignable_v<SetEntry>);
+
+} // namespace
+
+void SongSet::validate_source(const SetEntrySource &source) {
   if (const auto *path = std::get_if<std::filesystem::path>(&source)) {
     validate_path(*path);
   } else {
@@ -23,11 +28,6 @@ void validate_source(const SetEntrySource &source) {
     for (const auto &file : files) validate_path(file);
   }
 }
-
-static_assert(std::is_nothrow_move_constructible_v<SetEntry> &&
-              std::is_nothrow_move_assignable_v<SetEntry>);
-
-} // namespace
 
 SongSet::SongSet(Transport::OutputFactory output, VolumeSmoothing smoothing)
     : output_(std::move(output)), smoothing_(smoothing) {

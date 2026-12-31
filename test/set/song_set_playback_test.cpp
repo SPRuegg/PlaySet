@@ -138,6 +138,117 @@ void activation() {
   rejects<std::invalid_argument>([] { SongSet invalid(Transport::OutputFactory{}); });
 }
 
+void add_and_activate() {
+  Fixture fixture;
+  fixture.song.name = "Repeated Song Ω";
+  fixture.song.key = "F♯ minor";
+  fixture.song.timing.sections = {{"verse-1", "Verse", 0, 1}, {"verse-2", "Verse", 1, 2}};
+  OutputCounts counts;
+  {
+    SongSet set(output_factory(counts));
+    const auto first = set.add_and_activate(fixture.folder.path, fixture.song);
+    stopped(set, first);
+    matches(*set.transport(), fixture.song);
+    require(set.entries().size() == 1 && counts.created == 1 && counts.live == 1,
+            "Adding the first active entry did not create exactly one transport");
+    auto previous = first;
+    for (int i = 0; i < 18; ++i) {
+      set.transport()->play();
+      set.transport()->seek(0.5);
+      edit(*set.transport());
+      const auto next = set.add_and_activate(fixture.folder.path, fixture.song);
+      stopped(set, next);
+      matches(*set.transport(), fixture.song);
+      require(next != previous && set.entries().back().id == next &&
+                  serialize_song_configuration(set.entry(previous).configuration) ==
+                      serialize_song_configuration(edited(fixture.song)) &&
+                  serialize_song_configuration(set.entry(next).configuration) ==
+                      serialize_song_configuration(fixture.song),
+              "Adding an active entry lost independent settings or metadata as storage grew");
+      require(counts.live == 1 && counts.destroyed + 1 == counts.created,
+              "Adding an active entry retained previous playback resources");
+      previous = next;
+    }
+    set.activate(first);
+    stopped(set, first);
+    matches(*set.transport(), edited(fixture.song));
+    require(set.entries().front().id == first && set.entries().size() == 19,
+            "Adding active entries changed the existing song order");
+  }
+  require(counts.live == 0 && counts.created == counts.destroyed && counts.maximum_live == 2,
+          "Transactional loading buffered extra songs or leaked playback resources");
+}
+
+void add_failures() {
+  Fixture fixture;
+  Fixture candidate;
+  OutputCounts counts;
+  bool replace_source = false;
+  const auto factory = output_factory(counts);
+  SongSet set([&](BufferedPlayback &playback, double rate) {
+    auto device = factory(playback, rate);
+    if (replace_source) {
+      const auto replacement = candidate.folder.path / "replacement";
+      write_pcm_wav(replacement, 8000, 1, 16, 8000);
+      std::filesystem::rename(replacement, candidate.folder.path / "Bass.wav");
+    }
+    return device;
+  });
+  auto missing = candidate.song;
+  missing.stem_folder /= "missing";
+  rejects<SongSourceError>([&] { (void)set.add_and_activate(missing.stem_folder, missing); });
+  counts.fail = true;
+  rejects<std::runtime_error>([&] { (void)set.add_and_activate(candidate.folder.path, candidate.song); });
+  counts.fail = false;
+  require(set.entries().empty() && !set.active_entry() && !set.transport(),
+          "A failed first load left an orphan entry or active playback");
+  const auto first = set.add_and_activate(fixture.folder.path, fixture.song);
+  const auto inactive = set.add(fixture.folder.path, fixture.song);
+  edit(*set.transport());
+  set.transport()->play();
+  set.transport()->seek(0.5);
+  auto *const current = set.transport();
+  const auto stored = serialize_song_configuration(set.entry(first).configuration);
+  const auto unchanged = [&] {
+    require(set.transport() == current && set.active_entry() == first && counts.live == 1 &&
+                set.entries().size() == 2 && set.entries()[0].id == first && set.entries()[1].id == inactive &&
+                serialize_song_configuration(set.entry(first).configuration) == stored,
+            "Failed loading changed the set, active identity, or stored settings");
+    const auto state = current->snapshot();
+    require(state.status == TransportStatus::playing && state.position_seconds == 0.5,
+            "Failed loading changed current playback state or position");
+    matches(*current, edited(fixture.song));
+  };
+  rejects<std::invalid_argument>([&] {
+    (void)set.add_and_activate(std::filesystem::path("relative"), candidate.song);
+  });
+  unchanged();
+  auto invalid = candidate.song;
+  invalid.key = "";
+  rejects<std::invalid_argument>([&] { (void)set.add_and_activate(candidate.folder.path, invalid); });
+  unchanged();
+  rejects<SongSourceError>([&] { (void)set.add_and_activate(missing.stem_folder, missing); });
+  unchanged();
+  invalid = candidate.song;
+  invalid.fingerprint.digest[0] ^= 1;
+  rejects<SongSourceError>([&] { (void)set.add_and_activate(candidate.folder.path, invalid); });
+  unchanged();
+  counts.fail = true;
+  rejects<std::runtime_error>([&] { (void)set.add_and_activate(candidate.folder.path, candidate.song); });
+  counts.fail = false;
+  unchanged();
+  replace_source = true;
+  rejects<SongSourceError>([&] { (void)set.add_and_activate(candidate.folder.path, candidate.song); });
+  replace_source = false;
+  unchanged();
+  const auto next = set.add_and_activate(fixture.folder.path, fixture.song);
+  require(next == inactive + 1, "Failed loading consumed entry identities");
+  stopped(set, next);
+  require(serialize_song_configuration(set.entry(first).configuration) ==
+              serialize_song_configuration(edited(fixture.song)),
+          "Successful recovery did not retain outgoing mixer edits");
+}
+
 void reselection() {
   for (const auto status : {TransportStatus::stopped, TransportStatus::playing,
                             TransportStatus::paused, TransportStatus::ended}) {
@@ -378,6 +489,8 @@ int main(int argc, char **argv) {
     if (argc != 2) throw std::runtime_error("Expected a set playback test case");
     const std::string_view test = argv[1];
     if (test == "activation") activation();
+    else if (test == "add_and_activate") add_and_activate();
+    else if (test == "add_failures") add_failures();
     else if (test == "reselection") reselection();
     else if (test == "switching") switching();
     else if (test == "failures") failures();

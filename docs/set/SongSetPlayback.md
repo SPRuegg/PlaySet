@@ -10,6 +10,8 @@ transport->play();
 
 When you activate a different entry, its song loads stopped at the beginning. You choose when to start it through the existing transport controls. Before any successful activation, `active_entry()` is empty and `transport()` returns `nullptr`.
 
+To append a new song and activate it together, use [`add_and_activate(source, configuration)`](SongSet.md#adding-and-activating-together). It prepares the candidate before adding an entry, so a failed load leaves your current set and playback alone. Calling `add()` and `activate()` separately remains useful when you want an entry to stay in the set even if it cannot currently be activated.
+
 ## Switching songs
 
 You can activate another entry while the current song is playing, paused, or stopped. The set remembers the current track volumes, mute states, solo selections, master volume, and master mute before switching. When you return to that entry, those settings are restored.
