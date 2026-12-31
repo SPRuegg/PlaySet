@@ -818,6 +818,54 @@ void timing() {
       "An existing configuration without timing was rejected or given invented metadata");
 }
 
+void artwork() {
+  TempFolder folder;
+  write_pcm_wav(folder.path / "Bass.wav", 8000, 1, 16, 8000);
+  const auto cover_file = folder.path / "Album.png";
+  const auto cover = make_song_artwork(cover_file, 32, 16);
+  Transport original(prepare_stems(folder.path));
+  original.set_track_volume(0, 0.25);
+  original.set_master_volume(0.375);
+  SongConfigurationCapture capture(original, folder.path, {}, cover);
+  const auto saved = capture.capture();
+  const auto file = folder.path / "Saved.plsong";
+  save_song_configuration(file, saved);
+  fs::remove(cover_file);
+  auto session = backend();
+  const auto loaded = open(session.get(), {file});
+  require(loaded.status == PSLoadStatusLoaded && loaded.stopped && loaded.artwork == cover.png &&
+      loaded.width == 32 && loaded.height == 16 && loaded.volumes.front() == 0.25 && loaded.master_volume == 0.375,
+      "Saved artwork depended on its source image or changed mixer settings");
+  require(inspect(session.get()).artwork == cover.png, "Inspection lost saved artwork");
+  require(playback(session.get(), PSPlaybackCommandPlay).success, "Could not start saved playback");
+  advance_native_output(2000);
+  auto invalid = serialize_song_configuration(saved);
+  const auto format = invalid.find("\"format\": \"png\"");
+  require(format != std::string::npos, "Fixture has no artwork format");
+  invalid.replace(format, std::string_view("\"format\": \"png\"").size(), "\"format\": \"jpeg\"");
+  const auto bad_file = folder.path / "Invalid.plsong";
+  std::ofstream(bad_file) << invalid;
+  require(open(session.get(), {bad_file}).status == PSLoadStatusFailed,
+      "Invalid embedded artwork was accepted or requested relinking");
+  const auto current = inspect(session.get());
+  const auto state = playback(session.get(), PSPlaybackCommandInspect).state;
+  require(current.artwork == cover.png && current.width == 32 && current.height == 16 &&
+      current.volumes == loaded.volumes && current.master_volume == loaded.master_volume &&
+      state.status == PSPlaybackStatusPlaying && state.position_seconds == 0.25,
+      "Failed artwork loading changed the current song, cover, settings, or position");
+  auto plain = saved;
+  plain.artwork.reset();
+  const auto plain_file = folder.path / "Plain.plsong";
+  save_song_configuration(plain_file, plain);
+  const auto no_artwork = open(session.get(), {plain_file});
+  require(no_artwork.status == PSLoadStatusLoaded && no_artwork.artwork.empty() &&
+      no_artwork.width == 0 && no_artwork.height == 0, "A saved song inherited the previous cover");
+  (void)open(session.get(), {file});
+  const auto stems = open(session.get(), {folder.path});
+  require(stems.status == PSLoadStatusLoaded && stems.artwork.empty() && stems.width == 0 && stems.height == 0,
+      "A stem-only song inherited saved artwork");
+}
+
 struct RelinkFixture {
   TempFolder root;
   fs::path original = root.path / "Original";
@@ -839,6 +887,9 @@ struct RelinkFixture {
     transport.set_master_muted(true);
     SongConfigurationCapture capture(transport, original);
     saved = capture.capture();
+    const auto cover = root.path / "Album.png";
+    saved.artwork = make_song_artwork(cover, 32, 16);
+    fs::remove(cover);
     saved.timing.tempo_map = std::vector<TempoPoint>{{0, 120, TempoInterpolation::linear}, {16, 90}};
     saved.timing.time_signatures = std::vector<TimeSignaturePoint>{{0, 4, 4}, {16, 7, 8}};
     saved.timing.sections = std::vector<SongSection>{{"section-7", "Verse", 0.125, 5}, {"section-2", "Verse", 5, 10}};
@@ -878,6 +929,8 @@ void relinking() {
       "Relinking changed restored mixer settings");
   require(result.tempos == 2 && result.meters == 2 && result.sections == 2,
       "Relinking lost saved timing or sections");
+  require(result.artwork == fixture.saved.artwork->png && result.width == 32 && result.height == 16,
+      "Relinking lost saved artwork or depended on the original cover");
   const auto state = playback(session.get(), PSPlaybackCommandInspect).state;
   require(state.status == PSPlaybackStatusStopped && state.position_seconds == 0,
       "Relinking did not reset playback to the beginning");
@@ -919,6 +972,7 @@ void relink_failures() {
         current.volumes == before.volumes && current.muted == before.muted && current.solo == before.solo &&
         current.master_volume == before.master_volume && current.master_muted == before.master_muted &&
         current.tempos == before.tempos && current.meters == before.meters && current.sections == before.sections &&
+        current.artwork == before.artwork && current.width == before.width && current.height == before.height &&
         state.status == PSPlaybackStatusPlaying && state.position_seconds == 1,
         "Failed relinking changed the current song or playback");
     fixture.unchanged_file();
@@ -1049,6 +1103,7 @@ int main(int argc, char **argv) {
     if (name == "collections") collections(argv[2]);
     else if (name == "configuration") configuration();
     else if (name == "timing") timing();
+    else if (name == "artwork") artwork();
     else if (name == "relinking") relinking();
     else if (name == "relink_failures") relink_failures();
     else if (name == "projects") projects();

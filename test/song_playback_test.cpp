@@ -1,4 +1,5 @@
 #include "fixture_support.hpp"
+#include "importing/artwork_fixture.hpp"
 #include "songs/song_configuration_capture.hpp"
 #include "songs/song_configuration_playback.hpp"
 #include "songs/song_configuration_relink_playback.hpp"
@@ -84,6 +85,9 @@ struct Fixture {
     song.tracks[2].muted = true;
     song.tracks[2].solo = true;
     song.master = {0.3, true};
+    const auto cover = folder.path / "Album.png";
+    song.artwork = make_song_artwork(cover, 32, 16);
+    fs::remove(cover);
     song.timing.tempo_map = std::vector<TempoPoint>{{0, 120, TempoInterpolation::linear}, {2, 90}, {2, 100}};
     song.timing.time_signatures = std::vector<TimeSignaturePoint>{{0, 4, 4}, {2, 7, 8}};
     song.timing.sections = std::vector<SongSection>{{"section-7", "Verse", 0.125, 1}, {"section-3", "Verse", 1, 2}};
@@ -190,6 +194,9 @@ void failures() {
   rejects([&] { current = restore_song_configuration(wrong, candidate.factory()); });
   wrong = fixture.song;
   wrong.timing.sections->back().id = wrong.timing.sections->front().id;
+  rejects([&] { current = restore_song_configuration(wrong, candidate.factory()); });
+  wrong = fixture.song;
+  wrong.artwork->png.clear();
   rejects([&] { current = restore_song_configuration(wrong, candidate.factory()); });
   const auto guide = fixture.folder.path / "Guide.wav";
   const auto held = fixture.folder.path / "held";

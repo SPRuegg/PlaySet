@@ -59,6 +59,12 @@ The transport handles audio and mixer state; it does not take ownership of the c
 
 Restoration validates supplied timing before preparing sources or creating output. Invalid timing throws as configuration data, rather than asking you to relink stems, and leaves your current song untouched.
 
+## Keeping artwork alongside playback
+
+Your configuration also keeps any embedded artwork. Its `artwork` value owns the PNG bytes and dimensions, so you can display the cover without reopening the original image file. Keep the configuration alongside your transport, and pass it to `SongConfigurationCapture` when you want to retain the cover while capturing new mixer settings.
+
+Restoration validates supplied artwork before opening sources or creating output. Invalid embedded artwork is a configuration error; choosing a replacement stem folder does not fix it. A configuration without artwork remains valid and does not acquire a cover from another song.
+
 ## Keeping the current song on failure
 
 ```cpp
@@ -75,7 +81,7 @@ Call this function on your control thread, outside the audio callback. It perfor
 
 ## Tests
 
-`test/song_playback_test.cpp` uses synthetic WAV, AAC, and ALAC sources with silent output. It checks saved-file round trips, track order, duplicate audio, timing preservation through reopening and relinking, requested mixer settings, additive solos, master mute, and the first rendered levels. It also checks reference replacements, relocated sources, folder aliases, invalid audio, missing files, extra stems, sample-rate mismatches, swapped filenames, fingerprint mismatches, and output failures.
+`test/song_playback_test.cpp` uses synthetic WAV, AAC, and ALAC sources with silent output. It checks saved-file round trips, track order, duplicate audio, timing and artwork preservation through reopening and relinking, requested mixer settings, additive solos, master mute, and the first rendered levels. It also checks reference replacements, relocated sources, folder aliases, invalid audio, missing files, extra stems, sample-rate mismatches, swapped filenames, fingerprint mismatches, and output failures.
 
 Failure checks keep an existing transport playing and verify that its position, settings, and output remain intact. These tests do not open an audio device.
 

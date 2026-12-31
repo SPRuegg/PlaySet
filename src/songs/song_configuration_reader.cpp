@@ -1,6 +1,7 @@
 #include "song_configuration.hpp"
 
 #include "song_configuration_validation.hpp"
+#include "song_configuration_artwork.hpp"
 
 #include <nlohmann/json.hpp>
 
@@ -120,7 +121,7 @@ SongConfigurationTiming read_timing(const Json &value) {
 
 Json read_json(std::string_view text) {
   if (text.empty() || text.size() > maximum_song_configuration_bytes || text.find('\0') != text.npos)
-    throw std::invalid_argument("Song JSON must be nonempty, at most 1 MiB, and contain no raw null bytes.");
+    throw std::invalid_argument("Song JSON must be nonempty, at most 2 MiB, and contain no raw null bytes.");
   std::vector<std::set<std::string>> object_keys;
   const auto check = [&](int depth, Json::parse_event_t event, Json &parsed) {
     if (depth > 16) throw std::invalid_argument("Song JSON is nested too deeply.");
@@ -138,15 +139,25 @@ Json read_json(std::string_view text) {
 SongConfiguration parse_song_configuration(std::string_view text) {
   try {
     const auto document = read_json(text);
-    require_fields(document, {"schemaVersion", "id", "stemFolder", "fingerprint", "tracks", "master"}, {"timing"});
+    require_fields(document, {"schemaVersion", "id", "stemFolder", "fingerprint", "tracks", "master"}, {"timing", "artwork"});
     SongConfiguration song;
     song.schema_version = unsigned_integer(document.at("schemaVersion"));
-    if (song.schema_version != 1 && song.schema_version != song_schema_version)
+    if (song.schema_version < 1 || song.schema_version > song_schema_version)
       throw std::invalid_argument("Unsupported song configuration schema version.");
     if (document.contains("timing")) {
       if (song.schema_version == 1)
         throw std::invalid_argument("Timing metadata requires song schema version 2.");
       song.timing = read_timing(document.at("timing"));
+    }
+    if (document.contains("artwork")) {
+      if (song.schema_version < 3)
+        throw std::invalid_argument("Embedded artwork requires song schema version 3.");
+      const auto &artwork = document.at("artwork");
+      require_fields(artwork, {"format", "width", "height", "data"});
+      if (text_field(artwork.at("format")) != "png")
+        throw std::invalid_argument("Embedded artwork must use PNG format.");
+      song.artwork = SongArtwork{detail::decode_artwork_png(text_field(artwork.at("data"))),
+          unsigned_integer(artwork.at("width")), unsigned_integer(artwork.at("height"))};
     }
     song.id = text_field(document.at("id"));
     song.stem_folder = text_field(document.at("stemFolder"));

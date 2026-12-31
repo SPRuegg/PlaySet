@@ -10,7 +10,7 @@ class Transport;
 class SongConfigurationCapture {
 public:
   SongConfigurationCapture(Transport &transport, const std::filesystem::path &stem_folder,
-                           SongConfigurationTiming timing = {});
+                           SongConfigurationTiming timing = {}, std::optional<SongArtwork> artwork = std::nullopt);
   SongConfigurationCapture(Transport &transport, const SongConfiguration &song);
   SongConfigurationCapture(const SongConfigurationCapture &) = delete;
   SongConfigurationCapture &operator=(const SongConfigurationCapture &) = delete;
@@ -30,6 +30,7 @@ private:
   std::string id_;
   std::filesystem::path stem_folder_;
   SongConfigurationTiming timing_;
+  std::optional<SongArtwork> artwork_;
   std::vector<Source> sources_;
   std::optional<StemCollectionFingerprint> expected_;
 };

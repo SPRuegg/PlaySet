@@ -11,16 +11,18 @@
 namespace playset {
 
 SongConfigurationCapture::SongConfigurationCapture(
-    Transport &transport, const std::filesystem::path &stem_folder, SongConfigurationTiming timing)
+    Transport &transport, const std::filesystem::path &stem_folder, SongConfigurationTiming timing,
+    std::optional<SongArtwork> artwork)
     : transport_(transport), id_(detail::create_song_id()),
-      stem_folder_(std::filesystem::canonical(stem_folder)), timing_(std::move(timing)) {
+      stem_folder_(std::filesystem::canonical(stem_folder)), timing_(std::move(timing)), artwork_(std::move(artwork)) {
   detail::validate_song_configuration_timing(timing_);
+  if (artwork_) validate_song_artwork(*artwork_);
   bind_sources(nullptr);
 }
 
 SongConfigurationCapture::SongConfigurationCapture(Transport &transport, const SongConfiguration &song)
     : transport_(transport), id_(song.id), stem_folder_(std::filesystem::canonical(song.stem_folder)),
-      timing_(song.timing), expected_(song.fingerprint) {
+      timing_(song.timing), artwork_(song.artwork), expected_(song.fingerprint) {
   detail::validate_song_configuration(song);
   bind_sources(&song);
 }
@@ -53,6 +55,7 @@ SongConfiguration SongConfigurationCapture::capture() {
   song.stem_folder = stem_folder_;
   song.master = {state.master_volume, state.master_muted};
   song.timing = timing_;
+  song.artwork = artwork_;
   std::vector<std::filesystem::path> paths;
   paths.reserve(sources_.size());
   song.tracks.reserve(sources_.size());

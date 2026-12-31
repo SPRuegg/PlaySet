@@ -1,6 +1,7 @@
 #include "song_configuration.hpp"
 
 #include "song_configuration_validation.hpp"
+#include "song_configuration_artwork.hpp"
 
 #include <nlohmann/json.hpp>
 
@@ -51,10 +52,13 @@ std::string serialize_song_configuration(const SongConfiguration &song) {
                           {"startSeconds", section.start_seconds}, {"endSeconds", section.end_seconds}});
   }
   if (!timing.empty()) document["timing"] = std::move(timing);
+  if (song.artwork)
+    document["artwork"] = {{"format", "png"}, {"width", song.artwork->width},
+                            {"height", song.artwork->height}, {"data", detail::encode_artwork_png(song.artwork->png)}};
   try {
     auto text = document.dump(2) + '\n';
     if (text.size() > maximum_song_configuration_bytes)
-      throw std::invalid_argument("Song configuration exceeds the 1 MiB size limit.");
+      throw std::invalid_argument("Song configuration exceeds the 2 MiB size limit.");
     return text;
   } catch (const Json::type_error &) {
     throw std::invalid_argument("Song configuration text must use valid UTF-8.");

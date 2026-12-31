@@ -18,7 +18,7 @@ The worker owns playback throughout its lifetime. Opening, inspecting, controlli
 
 Pass a list of UTF-8 paths to `ps_backend_open()`. You can supply:
 
-- One `.plsong` file to verify its sources and restore its mixer settings and available timing.
+- One `.plsong` file to verify its sources and restore its mixer settings, available timing, and embedded artwork.
 - One `.als` file to import its referenced stems and timing.
 - One project folder to discover its Live Set and available artwork.
 - One stem folder to load its direct audio files.
@@ -140,7 +140,7 @@ In Swift, `SongBackend.signalLevels()` waits its turn with the other backend req
 
 A replacement is fully prepared, including its result summary, before the backend exchanges it for the current song. Missing files, invalid collections, fingerprint mismatches, selection requests, or failed preparation leave the previous song owned by the backend.
 
-Saved tempo maps, time-signature changes, and sections stay with the loaded song, including after relinking. The result summary reports their counts just as it does for an imported song. Optional collections stay absent when they were not saved.
+Saved tempo maps, time-signature changes, sections, and embedded artwork stay with the loaded song, including after relinking. The result summary reports timing counts and supplies the artwork bytes and dimensions just as it does for an imported song. You do not need the original cover file to reopen a saved configuration. Optional collections stay absent when they were not saved.
 
 Opening a new song replaces the old timing and artwork too. A song without artwork does not inherit the previous cover. Optional artwork failures leave the imported song usable.
 

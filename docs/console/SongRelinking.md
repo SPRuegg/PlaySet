@@ -1,6 +1,6 @@
 # Song relinking
 
-When a saved song's stem folder has moved, use its `.plsong` file and the replacement folder to reconnect the sources. The old folder does not need to exist. Your track order, persistent IDs, volumes, mute flags, solo selections, master settings, and optional timing stay with the song.
+When a saved song's stem folder has moved, use its `.plsong` file and the replacement folder to reconnect the sources. The old folder does not need to exist. Your track order, persistent IDs, volumes, mute flags, solo selections, master settings, optional timing, and artwork stay with the song.
 
 ## Starting with a replacement folder
 
@@ -22,7 +22,7 @@ relink "/Songs/Example.plsong" "/Music/Replacement Stems"
 
 Put paths containing spaces in double quotes. Supply both the saved file and replacement folder, even when you want to relink the song already loaded.
 
-The console checks the replacement before adopting it. If anything fails, you keep your current song, playback position, mixer settings, timing, sections, and save destination. Playback can continue while the replacement is checked. A successful request replaces the current song with the saved configuration, stopped at the beginning; unsaved edits to the previous song are not carried over.
+The console checks the replacement before adopting it. If anything fails, you keep your current song, playback position, mixer settings, timing, sections, artwork, and save destination. Playback can continue while the replacement is checked. A successful request replaces the current song with the saved configuration, stopped at the beginning; unsaved edits to the previous song are not carried over.
 
 ## Matching the sources
 
@@ -42,6 +42,6 @@ save-as "/Songs/Relinked Example.plsong"
 
 Your next `save` updates the last successful destination. A failed Save As keeps the previous destination. Both commands capture your current mixer settings together with the replacement folder and filenames, preserving the song and track IDs. You can then open the saved file normally with `--transport` or `open`.
 
-Your tempo map, time-signature changes, and sections stay with the song when you relink or save again. Section IDs, repeated names, and boundaries keep their original values. After reopening, use `timing` and `sections` to inspect them.
+Your tempo map, time-signature changes, sections, and embedded cover stay with the song when you relink or save again. Section IDs, repeated names, and boundaries keep their original values. After reopening, use `timing`, `sections`, and `artwork` to inspect them. The cover does not depend on its original file and is not replaced by an image in the replacement stem folder.
 
 If you quit without saving, the file keeps its previous source locations. See [Song saving](SongSaving.md) for details about failed writes and source checks.

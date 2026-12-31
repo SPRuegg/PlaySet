@@ -51,7 +51,7 @@ def saving(folder):
     require([t["id"] for t in original["tracks"]] == [t["id"] for t in relative["tracks"]],
             "Repeated saves changed persistent track IDs")
     require(original["stemFolder"] == str((folder / "stems").resolve()), "Wrong source folder was saved")
-    require(original["schemaVersion"] == 2 and original["fingerprint"]["stemCount"] == 2,
+    require(original["schemaVersion"] == 3 and original["fingerprint"]["stemCount"] == 2,
             "Saved identity or reference exclusions were lost")
     tracks = original["tracks"]
     require(tracks[0]["volume"] == 0.125 and tracks[0]["mute"] and tracks[0]["solo"] and
