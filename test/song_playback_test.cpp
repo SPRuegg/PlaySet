@@ -85,6 +85,8 @@ struct Fixture {
     song.tracks[2].muted = true;
     song.tracks[2].solo = true;
     song.master = {0.3, true};
+    song.name = "  Saved Song Ω  ";
+    song.key = "D♭ major";
     const auto cover = folder.path / "Album.png";
     song.artwork = make_song_artwork(cover, 32, 16);
     fs::remove(cover);

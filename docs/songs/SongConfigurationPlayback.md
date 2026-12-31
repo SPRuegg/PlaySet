@@ -54,6 +54,12 @@ Master volume and mute are restored too. Requested levels are kept separately fr
 
 The transport uses numeric track IDs in this restored order. The persistent song and track IDs remain in your configuration; restoration does not rename, regenerate, or modify them. Keep that configuration when you need its saved identity.
 
+## Keeping a name and key alongside playback
+
+Your configuration keeps its optional `name` and `key` after restoration. Read those values from the configuration when you need them; they do not belong to the audio transport. Missing values stay absent instead of being replaced by the source filename or folder name.
+
+Pass that configuration to `SongConfigurationCapture(*transport, configuration)` when you save later mixer edits. It keeps the supplied text while capturing the current levels, mute states, and solo selections. Invalid metadata rejects restoration before sources or output are opened, leaving your current song alone.
+
 ## Keeping timing alongside playback
 
 Your configuration keeps its optional tempo map, time signatures, and sections after restoration. Use `restore_song_timing(configuration.timing)` to get a runtime view for displaying or inspecting them. Missing timing stays missing, and positions remain relative to the beginning of playback.

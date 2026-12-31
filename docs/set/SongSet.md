@@ -27,15 +27,17 @@ Each `SetEntry` holds three things:
 | --- | --- |
 | `id` | The identity of this occurrence in the set. |
 | `source` | The source path or explicit list of audio files. |
-| `configuration` | An owned copy of the song configuration, including track and master settings and any timing or artwork. |
+| `configuration` | An owned copy of the song configuration, including track and master settings and any name, key, timing, or artwork. |
 
 An entry ID is different from a song ID. If you add the same song twice, both entries keep the original song and track IDs, but their entry IDs differ. Changing the configuration you supplied after adding it does not change either stored entry.
 
 Entry IDs are nonzero unsigned 64-bit values, assigned within each set. Treat them as handles for that set rather than as globally unique song identities. They stay with their entries when you reorder songs.
 
-## Timing and artwork
+## Names, keys, timing, and artwork
 
 You can use the existing song reader, audio loader, and import APIs to prepare songs before adding them. For a saved song, pass the configuration returned by `read_song_configuration()`. For a loaded audio collection or import, use `SongConfigurationCapture` to capture its configuration, including any imported timing and artwork.
+
+Read an entry's optional name and key from `configuration.name` and `configuration.key`. Repeated entries keep their own copies, so you can supply different labels for two occurrences of the same song without changing their shared audio. Switching, reordering, or removing another entry keeps those values with the intended occurrence. Missing labels stay absent; the set does not choose a filename fallback for you.
 
 Each entry keeps the optional tempo map, time-signature changes, and sections in `configuration.timing`. Section IDs, repeated names, order, and boundaries stay as supplied. Use `restore_song_timing(entry.configuration.timing)` when you want those values as a runtime `SongTiming`.
 

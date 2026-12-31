@@ -1,6 +1,6 @@
 # SongConfigurationCapture
 
-`SongConfigurationCapture` lets you capture a loaded song's source references, requested mixer settings, available timing, and artwork without changing playback. Keep one capture object for the configuration you are working on, and call `capture()` whenever you need its current values.
+`SongConfigurationCapture` lets you capture a loaded song's source references and requested mixer settings while keeping its supplied name, key, timing, and artwork. Keep one capture object for the configuration you are working on, and call `capture()` whenever you need its current values without changing playback.
 
 It produces a [SongConfiguration](SongConfiguration.md) in memory. It does not write a file or start playback.
 
@@ -55,7 +55,23 @@ After [restoring a saved configuration](SongConfigurationPlayback.md), use the o
 playset::SongConfigurationCapture capture(*transport, configuration);
 ```
 
-This keeps the saved song ID, each persistent track ID, the expected collection and individual fingerprints, and any saved timing and artwork. Missing timing collections stay missing; explicitly empty sections stay empty. The constructor checks the configuration and matches its source filenames and order to the transport. It does not fingerprint the audio itself; restore and verify the song first. Later `capture()` calls check those saved fingerprints before returning updated mixer settings.
+This keeps the saved song ID, each persistent track ID, the expected collection and individual fingerprints, and any supplied name, key, timing, and artwork. Missing timing collections stay missing; explicitly empty sections stay empty. The constructor checks the configuration and matches its source filenames and order to the transport. It does not fingerprint the audio itself; restore and verify the song first. Later `capture()` calls check those saved fingerprints before returning updated mixer settings.
+
+## Keeping a name and key
+
+Pass a configuration containing your supplied values to the configuration constructor:
+
+```cpp
+configuration.name = "Example Song";
+configuration.key = "F♯ minor";
+playset::SongConfigurationCapture continuing(transport, configuration);
+```
+
+You can do this with a freshly captured configuration as well as one read from disk. If you are adding values to an older configuration, first set `schema_version` to `song_schema_version`. You do not need timing or artwork to keep a name or key.
+
+The capture object keeps its own copies. Changing the supplied configuration or an earlier result does not change later captures. Each capture keeps the exact text alongside your current mixer settings; it does not infer a name from the folder, identify a key from the audio, or transpose anything.
+
+Creating a capture from only a transport and stem folder starts without a name or key. Continuing an older configuration without those fields keeps them absent. Invalid supplied text is rejected when you construct the capture, without replacing or restarting playback. The [configuration format](SongConfiguration.md#optional-name-and-key) describes the text rules and limits.
 
 ## Keeping imported timing
 
@@ -112,4 +128,4 @@ An unsuccessful capture returns no partial configuration, does not establish a n
 
 Create and use the object on the transport's control thread. Fingerprinting performs blocking file access and uses its own readers, while the audio thread continues independently. Do not call it from an audio callback or from a second thread that could race with control changes.
 
-`test/song_capture_test.cpp` uses silent test output. It checks live requested settings, additive solos, muted volumes, master controls, reference settings, duplicate stems, stable IDs, restored configurations, imported and partial timing, repeated section names, independent timing and artwork copies, missing original cover files, artwork validation, saved fingerprint baselines, folder validation, failed-capture recovery, and that capture leaves playback running at its existing position. It never opens an audio device.
+`test/song_capture_test.cpp` uses silent test output. It checks live requested settings, additive solos, muted volumes, master controls, reference settings, duplicate stems, stable IDs, restored configurations, imported and partial timing, repeated section names, independent name, key, timing, and artwork copies, missing original cover files, metadata validation, saved fingerprint baselines, folder validation, failed-capture recovery, and that capture leaves playback running at its existing position. It never opens an audio device.

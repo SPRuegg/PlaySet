@@ -31,6 +31,8 @@ private:
   std::filesystem::path stem_folder_;
   SongConfigurationTiming timing_;
   std::optional<SongArtwork> artwork_;
+  std::optional<std::string> name_;
+  std::optional<std::string> key_;
   std::vector<Source> sources_;
   std::optional<StemCollectionFingerprint> expected_;
 };
