@@ -22,7 +22,7 @@ SongConfigurationCapture::SongConfigurationCapture(
 
 SongConfigurationCapture::SongConfigurationCapture(Transport &transport, const SongConfiguration &song)
     : transport_(transport), id_(song.id), stem_folder_(std::filesystem::canonical(song.stem_folder)),
-      timing_(song.timing), artwork_(song.artwork), expected_(song.fingerprint) {
+      timing_(song.timing), artwork_(song.artwork), name_(song.name), key_(song.key), expected_(song.fingerprint) {
   detail::validate_song_configuration(song);
   bind_sources(&song);
 }
@@ -56,6 +56,8 @@ SongConfiguration SongConfigurationCapture::capture() {
   song.master = {state.master_volume, state.master_muted};
   song.timing = timing_;
   song.artwork = artwork_;
+  song.name = name_;
+  song.key = key_;
   std::vector<std::filesystem::path> paths;
   paths.reserve(sources_.size());
   song.tracks.reserve(sources_.size());

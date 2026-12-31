@@ -1,6 +1,6 @@
 # Relinking a song configuration
 
-`relink_song_configuration()` lets you use a replacement stem folder without requiring the original folder to be available. It verifies the replacement and returns a copy of your configuration with the new folder and filenames. Your song ID, track IDs, track order, fingerprints, mixer settings, optional timing, and embedded artwork stay the same.
+`relink_song_configuration()` lets you use a replacement stem folder without requiring the original folder to be available. It verifies the replacement and returns a copy of your configuration with the new folder and filenames. Your song ID, track IDs, track order, fingerprints, mixer settings, optional name, key, timing, and embedded artwork stay the same.
 
 ## Definition
 
@@ -87,7 +87,7 @@ The input configuration and saved file are not modified. A failed check throws w
 
 Keep that copy in memory until you explicitly save it with `save_song_configuration()`. Relinking does not update the original file automatically.
 
-For playback edits, create a `SongConfigurationCapture` using the returned transport and configuration. Passing the configuration preserves the persistent song and track IDs, optional timing, and artwork, and binds future saves to the new filenames. Capture the current mixer settings when you save, rather than writing an earlier copy of those settings.
+For playback edits, create a `SongConfigurationCapture` using the returned transport and configuration. Passing the configuration preserves the persistent song and track IDs, optional name, key, timing, and artwork, and binds future saves to the new filenames. Capture the current mixer settings when you save, rather than writing an earlier copy of those settings. Renamed stems and a differently named replacement folder do not rename the song or change its key.
 
 Before opening the replacement readers, the operation records every file's identity, size, and modification and change timestamps. It checks those records after fingerprinting and assignment, including the unhashed references. A file replaced or changed during the operation rejects the result. This is not a continuous check on files after the call returns.
 

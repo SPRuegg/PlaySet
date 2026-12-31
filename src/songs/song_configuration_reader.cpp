@@ -139,11 +139,14 @@ Json read_json(std::string_view text) {
 SongConfiguration parse_song_configuration(std::string_view text) {
   try {
     const auto document = read_json(text);
-    require_fields(document, {"schemaVersion", "id", "stemFolder", "fingerprint", "tracks", "master"}, {"timing", "artwork"});
+    require_fields(document, {"schemaVersion", "id", "stemFolder", "fingerprint", "tracks", "master"},
+                    {"timing", "artwork", "name", "key"});
     SongConfiguration song;
     song.schema_version = unsigned_integer(document.at("schemaVersion"));
     if (song.schema_version < 1 || song.schema_version > song_schema_version)
       throw std::invalid_argument("Unsupported song configuration schema version.");
+    if (document.contains("name")) song.name = text_field(document.at("name"));
+    if (document.contains("key")) song.key = text_field(document.at("key"));
     if (document.contains("timing")) {
       if (song.schema_version == 1)
         throw std::invalid_argument("Timing metadata requires song schema version 2.");

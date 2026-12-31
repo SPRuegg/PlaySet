@@ -43,6 +43,12 @@ Both commands replace an existing regular file at the chosen destination. They u
 
 If Save As fails, the previous successful destination stays selected. A failed first Save As leaves no destination selected. Errors go to the error stream, and the console keeps accepting commands.
 
+## Keeping a name and key
+
+When you open a configuration with a supplied song name or key, Save and Save As retain that exact text alongside your current mixer settings. Reopening or relinking does not replace it with a source filename or folder name. A song without either value stays without it.
+
+Supply these optional fields through the shared configuration API or in a valid [song configuration](../songs/SongConfiguration.md#optional-name-and-key).
+
 ## Keeping timing and sections
 
 An imported song's tempo map, time-signature changes, and sections are saved with its mixer settings. You can inspect them with `timing` and `sections` before saving or after reopening the `.plsong`.
@@ -90,3 +96,5 @@ The remembered destination and capture object belong to the loaded song in the c
 `test/song_timing_console_test.py` checks imported tempo ramps and time-signature changes, repeated section names, Save and Save As, reopening, partial and legacy timing, relinking renamed sources, and keeping the current song after failed loads or saves. The fixtures and audio are generated inside temporary folders.
 
 `test/song_artwork_console_test.py` checks saving imported project artwork, repeated Save and Save As, reopening after removing the original image, renamed replacement stems, songs without artwork, and preserving the current song after invalid loads or failed saves. It generates its own PNG and audio fixtures and uses silent output.
+
+`test/song_metadata_console_test.py` checks supplied names and keys through Save, Save As, reopening, and relinking renamed stems. It also checks independently missing values and that failed loads or saves keep the current metadata, playback position, and save destination.

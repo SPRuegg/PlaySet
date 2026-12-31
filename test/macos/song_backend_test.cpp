@@ -33,6 +33,7 @@ void require(bool condition, const char *message) {
 struct Snapshot {
   PSLoadStatus status;
   std::string source, error;
+  std::optional<std::string> name, key;
   std::vector<std::string> names, candidates, warnings;
   std::vector<double> volumes;
   std::vector<bool> muted, solo;
@@ -50,6 +51,8 @@ struct Snapshot {
     if (!result.song) return;
     const auto &song = *result.song;
     source = song.source;
+    if (song.name) name = song.name;
+    if (song.key) key = song.key;
     sample_rate = song.sample_rate;
     duration = song.duration_seconds;
     master_volume = song.master_volume;
@@ -769,6 +772,66 @@ void configuration() {
       "Failed restoration lost the current settings or source file");
 }
 
+void metadata() {
+  TempFolder folder;
+  write_pcm_wav(folder.path / "Piano.wav", 8000, 1, 16, 8000);
+  Transport original(prepare_stems(folder.path));
+  original.set_track_volume(0, 0.25);
+  original.set_master_volume(0.375);
+  SongConfigurationCapture capture(original, folder.path);
+  const auto plain = capture.capture();
+  const auto file = folder.path / "Filename fallback.plsong";
+  auto session = backend();
+  for (unsigned selection = 0; selection < 4; ++selection) {
+    auto song = plain;
+    if (selection & 1) song.name = "  Supplied Name Ω  ";
+    if (selection & 2) song.key = "D♭ major";
+    save_song_configuration(file, song);
+    const auto result = open(session.get(), {file});
+    const auto summary = inspect(session.get());
+    require(result.status == PSLoadStatusLoaded && result.name == song.name && result.key == song.key &&
+                summary.name == song.name && summary.key == song.key && result.stopped &&
+                result.source == fs::canonical(file).string() && result.names == std::vector<std::string>{"Piano"} &&
+                result.volumes.front() == 0.25 && result.master_volume == 0.375 &&
+                result.artwork.empty() && result.tempos == 0,
+            "Native metadata was lost, invented, or changed source identity or playback settings");
+  }
+  const auto copied = inspect(session.get());
+  require(copied.name == "  Supplied Name Ω  " && copied.key == "D♭ major",
+          "Native callback did not expose both supplied values");
+  require(playback(session.get(), PSPlaybackCommandPlay).success, "Could not start named playback");
+  advance_native_output(800);
+  auto named = plain;
+  named.name = copied.name;
+  named.key = copied.key;
+  auto invalid = serialize_song_configuration(named);
+  const std::string key_field = "\"key\": \"D♭ major\"";
+  const auto position = invalid.find(key_field);
+  require(position != std::string::npos, "Fixture has no key field");
+  invalid.replace(position, key_field.size(), "\"key\": null");
+  const auto bad_file = folder.path / "Invalid.plsong";
+  std::ofstream(bad_file) << invalid;
+  require(open(session.get(), {bad_file}).status == PSLoadStatusFailed,
+          "Invalid metadata was accepted or requested stem relinking");
+  const auto unchanged = inspect(session.get());
+  const auto state = playback(session.get(), PSPlaybackCommandInspect).state;
+  require(unchanged.name == copied.name && unchanged.key == copied.key && unchanged.volumes == copied.volumes &&
+              state.status == PSPlaybackStatusPlaying && state.position_seconds == 0.1,
+          "Failed metadata loading changed current metadata, mixer settings, or playback");
+  const auto stems = open(session.get(), {folder.path});
+  require(stems.status == PSLoadStatusLoaded && !stems.name && !stems.key &&
+              copied.name == "  Supplied Name Ω  " && copied.key == "D♭ major",
+          "Stem-only loading inherited labels or invalidated copied callback text");
+  for (const auto version : {1U, 2U, 3U}) {
+    auto legacy = plain;
+    legacy.schema_version = version;
+    save_song_configuration(file, legacy);
+    const auto restored = open(session.get(), {file});
+    require(restored.status == PSLoadStatusLoaded && !restored.name && !restored.key,
+            "Native loading inferred labels for an older configuration");
+  }
+}
+
 void timing() {
   TempFolder folder;
   write_pcm_wav(folder.path / "Piano.wav", 8000, 1, 16, 8000);
@@ -887,6 +950,8 @@ struct RelinkFixture {
     transport.set_master_muted(true);
     SongConfigurationCapture capture(transport, original);
     saved = capture.capture();
+    saved.name = "Relinked Song Ω";
+    saved.key = "F♯ minor";
     const auto cover = root.path / "Album.png";
     saved.artwork = make_song_artwork(cover, 32, 16);
     fs::remove(cover);
@@ -929,6 +994,9 @@ void relinking() {
       "Relinking changed restored mixer settings");
   require(result.tempos == 2 && result.meters == 2 && result.sections == 2,
       "Relinking lost saved timing or sections");
+  require(result.name == fixture.saved.name && result.key == fixture.saved.key &&
+              initial.name == result.name && initial.key == result.key,
+      "Relinking replaced supplied labels with replacement folder or file names");
   require(result.artwork == fixture.saved.artwork->png && result.width == 32 && result.height == 16,
       "Relinking lost saved artwork or depended on the original cover");
   const auto state = playback(session.get(), PSPlaybackCommandInspect).state;
@@ -936,7 +1004,9 @@ void relinking() {
       "Relinking did not reset playback to the beginning");
   silent(signals(session.get()), 3);
   fixture.unchanged_file();
-  require(inspect(session.get()).names == result.names, "Inspection lost the relinked sources");
+  const auto summary = inspect(session.get());
+  require(summary.names == result.names && summary.name == result.name && summary.key == result.key,
+      "Inspection lost the relinked sources or metadata");
   require(volume(session.get(), 0.625, 0).success && master_mute(session.get(), false).success &&
       playback(session.get(), PSPlaybackCommandPlay).success, "Relinked playback could not be controlled");
   require(signals(session.get(), 400).value.frames == 400, "Relinked readers could not render");
@@ -969,6 +1039,7 @@ void relink_failures() {
     const auto current = inspect(session.get());
     const auto state = playback(session.get(), PSPlaybackCommandInspect).state;
     require(current.source == before.source && current.names == before.names &&
+        current.name == before.name && current.key == before.key &&
         current.volumes == before.volumes && current.muted == before.muted && current.solo == before.solo &&
         current.master_volume == before.master_volume && current.master_muted == before.master_muted &&
         current.tempos == before.tempos && current.meters == before.meters && current.sections == before.sections &&
@@ -1102,6 +1173,7 @@ int main(int argc, char **argv) {
     const std::string name = argv[1];
     if (name == "collections") collections(argv[2]);
     else if (name == "configuration") configuration();
+    else if (name == "metadata") metadata();
     else if (name == "timing") timing();
     else if (name == "artwork") artwork();
     else if (name == "relinking") relinking();

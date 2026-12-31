@@ -49,6 +49,8 @@ SongConfiguration configuration() {
 
 void roundtrip() {
   auto song = configuration();
+  song.name = "Named cover";
+  song.key = "C♯ minor";
   const auto text = serialize_song_configuration(song);
   const auto document = Json::parse(text);
   require(document["artwork"].size() == 4 && document["artwork"]["format"] == "png" &&

@@ -73,12 +73,16 @@ void retention() {
   write_pcm_wav(folder.path / "Bass.wav", 8000, 1, 16, 16000);
   auto song = capture(prepare_stems(folder.path), timing(),
                       make_song_artwork(folder.path / "Album.png", 32, 16));
+  song.name = "First entry Ω";
+  song.key = "F♯ minor";
   const auto original = song;
   SongSet set(output);
   const auto first = set.add(folder.path, song);
   song.timing.tempo_map->front().bpm = 80;
   song.timing.sections->front().name = "Different Verse";
   song.artwork.reset();
+  song.name = "Second entry Ω";
+  song.key = "A major";
   const auto second = set.add(folder.path, song);
   const auto second_original = song;
   song.timing.sections->clear();
@@ -118,11 +122,14 @@ void retention() {
     auto plain = original;
     plain.timing = std::move(partial);
     plain.artwork.reset();
+    plain.name.reset();
+    plain.key.reset();
     const auto id = set.add(folder.path, plain);
     set.activate(id);
     same(set.entry(id), plain);
     const auto restored = restore_song_timing(set.entry(id).configuration.timing);
-    require(!set.entry(id).configuration.artwork &&
+    require(!set.entry(id).configuration.name && !set.entry(id).configuration.key &&
+                !set.entry(id).configuration.artwork &&
                 (!restored || (restored->tempo_map.empty() && restored->time_signatures.empty() &&
                                restored->sections.empty())),
             "A song without metadata inherited another entry's information");
