@@ -93,6 +93,10 @@ void retention() {
   set.transport()->set_track_solo(0, true);
   set.transport()->set_master_volume(0.5);
   set.transport()->set_master_muted(true);
+  auto *const active = set.transport();
+  set.activate(first);
+  require(set.transport() == active, "Reselecting an entry with artwork replaced its transport");
+  same(set.entry(first), original);
   set.activate(second);
   auto edited = original;
   edited.tracks[0].volume = 0.25;
@@ -160,7 +164,9 @@ void sources() {
   set.activate(subset);
   auto *const current = set.transport();
   std::filesystem::remove(folder.path / "Piano.wav");
-  rejects<SongSourceError>([&] { set.activate(subset); });
+  set.activate(subset);
+  same(set.entry(subset), selected);
+  rejects<SongSourceError>([&] { set.activate(full); });
   require(set.transport() == current && set.active_entry() == subset,
           "A missing selected source replaced current playback");
 }

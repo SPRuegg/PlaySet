@@ -29,6 +29,7 @@ static_assert(std::is_nothrow_move_assignable_v<SongConfiguration>);
 } // namespace
 
 void SongSet::activate(SetEntryId id) {
+  if (active_id_ == id) return;
   const auto selected = std::find_if(entries_.begin(), entries_.end(),
                                     [id](const auto &entry) { return entry.id == id; });
   if (selected == entries_.end()) throw std::out_of_range("The set entry does not exist.");
@@ -37,8 +38,7 @@ void SongSet::activate(SetEntryId id) {
                                    [this](const auto &entry) { return active_id_ == entry.id; });
   std::optional<SongConfiguration> retained;
   if (transport_) retained = retain_mixer(current->configuration, *transport_);
-  const auto &configuration = current == selected && retained ? *retained : selected->configuration;
-  auto replacement = restore_song_configuration(configuration, output_, smoothing_,
+  auto replacement = restore_song_configuration(selected->configuration, output_, smoothing_,
                                                  SongSourceScope::configured_tracks);
 
   if (retained) current->configuration = std::move(*retained);

@@ -26,6 +26,7 @@ struct OutputCounts {
   unsigned maximum_live = 0;
   unsigned created = 0;
   unsigned destroyed = 0;
+  unsigned calls = 0;
   bool fail = false;
 };
 
@@ -39,17 +40,18 @@ struct SilentOutput final : PlaybackOutput {
     counts.maximum_live = std::max(counts.maximum_live, counts.live);
   }
   ~SilentOutput() override { --counts.live; ++counts.destroyed; }
-  void play() override { playback.settle_volumes(); }
-  void pause() override {}
+  void play() override { ++counts.calls; playback.settle_volumes(); }
+  void pause() override { ++counts.calls; }
   void seek(std::int64_t frame) override {
+    ++counts.calls;
     playback.prepare_seek(frame);
     const auto origin = playback.apply_pending_seek();
     require(origin.has_value(), "Seek was not ready");
     position = *origin;
     playback.acknowledge_seek();
   }
-  std::int64_t position_frames() const override { return position; }
-  bool finished() override { return playback.exhausted(); }
+  std::int64_t position_frames() const override { ++counts.calls; return position; }
+  bool finished() override { ++counts.calls; return playback.exhausted(); }
 };
 
 Transport::OutputFactory output_factory(OutputCounts &counts) {
@@ -131,18 +133,49 @@ void activation() {
   set.activate(id);
   stopped(set, id);
   matches(*set.transport(), fixture.song);
-  edit(*set.transport());
-  set.transport()->seek(0.5);
-  set.transport()->play();
-  set.activate(id);
-  stopped(set, id);
-  matches(*set.transport(), edited(fixture.song));
-  require(serialize_song_configuration(set.entry(id).configuration) ==
-              serialize_song_configuration(edited(fixture.song)),
-          "Reactivating the active entry lost live settings");
   const SongSet &read_only = set;
   require(read_only.transport() == set.transport(), "Const access returned a different transport");
   rejects<std::invalid_argument>([] { SongSet invalid(Transport::OutputFactory{}); });
+}
+
+void reselection() {
+  for (const auto status : {TransportStatus::stopped, TransportStatus::playing,
+                            TransportStatus::paused, TransportStatus::ended}) {
+    Fixture fixture;
+    fixture.song.timing.time_signatures = {{0, 4, 4}, {2, 7, 8}};
+    fixture.song.timing.sections = {{"verse-1", "Verse", 0, 1}, {"verse-2", "Verse", 1, 2}};
+    OutputCounts counts;
+    SongSet set(output_factory(counts));
+    const auto id = set.add(fixture.folder.path, fixture.song);
+    const auto other = set.add(fixture.folder.path, fixture.song);
+    set.activate(id);
+    auto *const active = set.transport();
+    if (status != TransportStatus::stopped) {
+      active->seek(0.5);
+      active->play();
+      if (status == TransportStatus::paused) active->pause();
+      if (status == TransportStatus::ended) active->seek(active->snapshot().duration_seconds);
+    }
+    edit(*active);
+    set.move(id, 1);
+    const auto state = active->snapshot();
+    require(state.status == status, "Reselection fixture has the wrong status");
+    const auto stored = serialize_song_configuration(set.entry(id).configuration);
+    const auto calls = counts.calls;
+    counts.fail = true;
+    std::filesystem::remove(fixture.folder.path / "Bass.wav");
+    std::filesystem::remove(fixture.folder.path / "Piano.wav");
+    for (int i = 0; i < 3; ++i) set.activate(id);
+    require(counts.calls == calls && counts.created == 1 && counts.destroyed == 0 && counts.live == 1,
+            "Reselecting touched the output or replaced playback resources");
+    require(set.transport() == active && set.active_entry() == id && set.entries()[0].id == other &&
+                set.entries()[1].id == id && serialize_song_configuration(set.entry(id).configuration) == stored,
+            "Reselecting changed the active identity, order, stored settings, or metadata");
+    const auto after = active->snapshot();
+    require(after.status == state.status && after.position_seconds == state.position_seconds,
+            "Reselecting changed the playback state or position");
+    matches(*active, edited(fixture.song));
+  }
 }
 
 void switching() {
@@ -345,6 +378,7 @@ int main(int argc, char **argv) {
     if (argc != 2) throw std::runtime_error("Expected a set playback test case");
     const std::string_view test = argv[1];
     if (test == "activation") activation();
+    else if (test == "reselection") reselection();
     else if (test == "switching") switching();
     else if (test == "failures") failures();
     else if (test == "resources") resources();
