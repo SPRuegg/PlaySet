@@ -6,6 +6,7 @@ add_subdirectory(src/audio)
 add_subdirectory(src/playback)
 add_subdirectory(src/songs)
 add_subdirectory(src/importing)
+add_subdirectory(src/set)
 add_subdirectory(src/console)
 
 add_executable(PlaySet main.cpp)

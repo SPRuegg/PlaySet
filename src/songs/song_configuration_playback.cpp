@@ -5,6 +5,7 @@
 #include "audio/fingerprinting/macos/fingerprint_source.hpp"
 
 #include <map>
+#include <span>
 #include <stdexcept>
 #include <utility>
 
@@ -25,14 +26,19 @@ void detail::restore_song_mixer(Transport &transport, const SongConfiguration &s
 
 namespace {
 PreparedSong prepare_saved_sources(const SongConfiguration &song,
-                                  std::vector<detail::FingerprintSourceVersion> &versions) {
+                                  std::vector<detail::FingerprintSourceVersion> &versions,
+                                  SongSourceScope scope) {
   const auto folder = std::filesystem::canonical(song.stem_folder);
+  std::vector<std::filesystem::path> paths;
+  paths.reserve(song.tracks.size());
   versions.reserve(song.tracks.size());
   for (const auto &track : song.tracks) {
     detail::FingerprintSource source(folder / track.file);
     versions.push_back(source.version());
+    paths.push_back(folder / track.file);
   }
-  auto prepared = prepare_stems(folder);
+  auto prepared = scope == SongSourceScope::complete_folder
+      ? prepare_stems(folder) : prepare_stems(std::span<const std::filesystem::path>(paths));
   if (prepared.stems.size() != song.tracks.size())
     throw std::runtime_error("The stem folder's track list differs from the saved configuration.");
   std::map<std::filesystem::path, std::size_t> readers;
@@ -40,8 +46,6 @@ PreparedSong prepare_saved_sources(const SongConfiguration &song,
     if (!readers.emplace(prepared.stems[i].info().path, i).second)
       throw std::runtime_error("Multiple track files resolve to the same source.");
 
-  std::vector<std::filesystem::path> paths;
-  paths.reserve(song.tracks.size());
   std::vector<StemReader> ordered;
   ordered.reserve(song.tracks.size());
   for (const auto &track : song.tracks) {
@@ -49,7 +53,6 @@ PreparedSong prepare_saved_sources(const SongConfiguration &song,
     const auto source = readers.find(path);
     if (source == readers.end())
       throw std::runtime_error("A saved track is missing or resolves to a different source: " + track.file.string());
-    paths.push_back(path);
     ordered.push_back(std::move(prepared.stems[source->second]));
   }
   prepared.stems = std::move(ordered);
@@ -72,12 +75,15 @@ PreparedSong prepare_saved_sources(const SongConfiguration &song,
 }
 
 std::unique_ptr<Transport> restore_song_configuration(
-    const SongConfiguration &song, Transport::OutputFactory output, VolumeSmoothing smoothing) {
+    const SongConfiguration &song, Transport::OutputFactory output, VolumeSmoothing smoothing,
+    SongSourceScope scope) {
   detail::validate_song_configuration(song);
+  if (scope != SongSourceScope::complete_folder && scope != SongSourceScope::configured_tracks)
+    throw std::invalid_argument("Unsupported song source scope.");
   std::vector<detail::FingerprintSourceVersion> versions;
   PreparedSong prepared;
   try {
-    prepared = prepare_saved_sources(song, versions);
+    prepared = prepare_saved_sources(song, versions, scope);
   } catch (const std::runtime_error &error) {
     throw SongSourceError(error.what());
   } catch (const std::invalid_argument &error) {

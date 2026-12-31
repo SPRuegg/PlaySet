@@ -7,6 +7,7 @@ add_test(
 set_tests_properties(playset.startup PROPERTIES TIMEOUT 10)
 
 find_package(Python3 REQUIRED COMPONENTS Interpreter)
+add_subdirectory(set)
 add_subdirectory(importing)
 find_package(ZLIB REQUIRED)
 add_executable(song_artwork_configuration_test song_artwork_configuration_test.cpp)
