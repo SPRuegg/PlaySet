@@ -100,6 +100,7 @@ struct Reply {
   PSSongInfo info{};
   std::string error;
   std::string source;
+  std::optional<std::string> name, key;
   std::vector<std::string> candidates;
   std::vector<const char *> candidate_pointers;
   std::vector<TrackSnapshot> tracks;
@@ -118,6 +119,12 @@ struct Reply {
       track_info.push_back({track.id, track.name.c_str(), track.volume, track.muted, track.solo});
     source = song.source;
     info.source = source.c_str();
+    if (song.configuration) {
+      name = song.configuration->name;
+      key = song.configuration->key;
+    }
+    info.name = name ? name->c_str() : nullptr;
+    info.key = key ? key->c_str() : nullptr;
     info.tracks = track_info.data();
     info.track_count = track_info.size();
     info.sample_rate = song.transport->stems().front().sample_rate;

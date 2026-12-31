@@ -8,6 +8,39 @@ private func require(_ condition: Bool, _ message: String) throws {
     if !condition { throw CheckFailure(message: message) }
 }
 
+private func copiedSongMetadata() throws {
+    func copy(source: String, name: String?, key: String?) -> LoadedSong {
+        source.withCString { sourcePointer in
+            (name ?? "").withCString { namePointer in
+                (key ?? "").withCString { keyPointer in
+                    var song = PSSongInfo()
+                    song.source = sourcePointer
+                    song.name = name == nil ? nil : namePointer
+                    song.key = key == nil ? nil : keyPointer
+                    return LoadedSong(song)
+                }
+            }
+        }
+    }
+
+    let named = copy(source: "/Music/Fallback.plsong", name: "  Supplied Name Ω  ", key: "D♭ major")
+    try require(named.configuredName == "  Supplied Name Ω  " && named.name == "  Supplied Name Ω  " &&
+                named.key == "D♭ major" && named.source.path == "/Music/Fallback.plsong",
+                "Swift lost supplied metadata, exact text, or source identity after copying native pointers.")
+    let nameOnly = copy(source: "/Music/Fallback.plsong", name: "Name only", key: nil)
+    try require(nameOnly.configuredName == "Name only" && nameOnly.name == "Name only" && nameOnly.key == nil,
+                "An independent name required or inherited a key.")
+    let keyOnly = copy(source: "/Music/Fallback.plsong", name: nil, key: "F♯ minor")
+    try require(keyOnly.configuredName == nil && keyOnly.key == "F♯ minor" && keyOnly.name == "Fallback",
+                "An independent key required a stored name or changed the display fallback.")
+    for (source, fallback) in [("/Music/Saved.PLSONG", "Saved"), ("/Music/Live.AlS", "Live"),
+                               ("/Music/Stem folder", "Stem folder"), ("/Music/Bass.wav", "Bass.wav")] {
+        let absent = copy(source: source, name: nil, key: nil)
+        try require(absent.configuredName == nil && absent.key == nil && absent.name == fallback,
+                    "Missing metadata was invented or the existing filename fallback changed.")
+    }
+}
+
 private func copiedSignalReadings() throws {
     var track = PSTrackSignalLevels(id: 7,
         pre_fader: (PSSignalLevel(peak: 0.25, rms: 0.125), PSSignalLevel(peak: 0.5, rms: 0.25)),
@@ -46,6 +79,7 @@ private func copiedSignalReadings() throws {
 @main
 struct SongBackendChecks {
     static func main() async throws {
+        try copiedSongMetadata()
         try copiedSignalReadings()
         let sourceFailure = "Saved stems unavailable".withCString { message in
             var result = PSLoadResult()
@@ -81,6 +115,8 @@ struct SongBackendChecks {
         }
         try require(song.tracks.count == 1 && song.tracks[0].volume == 1 && song.masterVolume == 1,
                     "The Swift adapter lost the loaded settings.")
+        try require(song.configuredName == nil && song.key == nil && song.name == "fingerprint",
+                    "A native stem load inferred metadata or lost its display fallback.")
         guard case let .updated(stopped) = await backend.signalLevels() else {
             throw CheckFailure(message: "Stopped signal inspection failed.")
         }
