@@ -11,6 +11,10 @@
 namespace {
 using namespace playset;
 
+const SongConfiguration &saved_song(const SetEntry &entry) {
+  return std::get<SongConfiguration>(entry.configuration);
+}
+
 void require(bool condition, const char *message) {
   if (!condition) throw std::runtime_error(message);
 }
@@ -54,14 +58,14 @@ void entries() {
   const auto second_settings = serialize_song_configuration(song);
   const auto second = set.add(std::filesystem::path("/Music/Song.plsong"), song);
   require(first != second && first != 0 && second != 0, "Repeated songs share an entry identity");
-  require(set.entry(first).configuration.id == set.entry(second).configuration.id,
+  require(saved_song(set.entry(first)).id == saved_song(set.entry(second)).id,
           "Adding a repeated song changed its song identity");
-  require(serialize_song_configuration(set.entry(first).configuration) == original &&
-              serialize_song_configuration(set.entry(second).configuration) == second_settings,
+  require(serialize_song_configuration(saved_song(set.entry(first))) == original &&
+              serialize_song_configuration(saved_song(set.entry(second))) == second_settings,
           "Repeated entries share settings or lost configuration fields");
   song.tracks.clear();
   song.master.volume = 1;
-  require(serialize_song_configuration(set.entry(second).configuration) == second_settings,
+  require(serialize_song_configuration(saved_song(set.entry(second))) == second_settings,
           "An entry retained references to the caller's configuration");
 
   std::vector<std::filesystem::path> files{"/Music/Song/Stems/Guide.wav", "/Music/Song/Stems/Bass.wav"};
@@ -91,7 +95,7 @@ void ordering() {
     sources[i] = "/Music/Song-" + std::to_string(i) + ".plsong";
     ids[i] = set.add(sources[i], std::move(song));
   }
-  const auto original = serialize_song_configuration(set.entry(ids[0]).configuration);
+  const auto original = serialize_song_configuration(saved_song(set.entry(ids[0])));
   set.move(ids[0], 3);
   require(order(set) == std::vector<SetEntryId>{ids[1], ids[2], ids[3], ids[0]},
           "Moving forward did not use the final zero-based position");
@@ -103,10 +107,10 @@ void ordering() {
   const auto before = order(set);
   set.move(ids[3], 1);
   require(order(set) == before, "Moving to the current position changed the order");
-  require(serialize_song_configuration(set.entry(ids[0]).configuration) == original,
+  require(serialize_song_configuration(saved_song(set.entry(ids[0]))) == original,
           "Reordering changed a song's configuration");
   for (std::size_t i = 0; i < ids.size(); ++i) {
-    require(serialize_song_configuration(set.entry(ids[i]).configuration) == settings[i] &&
+    require(serialize_song_configuration(saved_song(set.entry(ids[i]))) == settings[i] &&
                 std::get<std::filesystem::path>(set.entry(ids[i]).source) == sources[i],
             "Reordering detached settings or sources from their entries");
   }
@@ -120,7 +124,7 @@ void failures() {
   rejects<std::out_of_range>([&] { (void)set.entry(1); });
   rejects<std::out_of_range>([&] { set.move(1, 0); });
   const auto first = set.add(configuration().stem_folder, configuration());
-  const auto original = serialize_song_configuration(set.entry(first).configuration);
+  const auto original = serialize_song_configuration(saved_song(set.entry(first)));
   const auto before = order(set);
   for (const auto *path : {"", "relative.wav"})
     rejects<std::invalid_argument>([&] { (void)set.add(std::filesystem::path(path), configuration()); });
@@ -142,7 +146,7 @@ void failures() {
   rejects<std::out_of_range>([&] { set.move(first + 1, 0); });
   rejects<std::out_of_range>([&] { set.move(first, set.entries().size()); });
   rejects<std::out_of_range>([&] { set.move(first, std::numeric_limits<std::size_t>::max()); });
-  require(order(set) == before && serialize_song_configuration(set.entry(first).configuration) == original,
+  require(order(set) == before && serialize_song_configuration(saved_song(set.entry(first))) == original,
           "A failed operation changed the set");
   const auto second = set.add(configuration().stem_folder, configuration());
   require(second == first + 1, "A failed addition consumed an entry identity");
@@ -153,7 +157,7 @@ void removal() {
   rejects<std::out_of_range>([&] { set.remove(1); });
   std::array<SetEntryId, 4> ids{};
   for (auto &id : ids) id = set.add(configuration().stem_folder, configuration());
-  const auto original = serialize_song_configuration(set.entry(ids[2]).configuration);
+  const auto original = serialize_song_configuration(saved_song(set.entry(ids[2])));
   set.remove(ids[1]);
   require(order(set) == std::vector<SetEntryId>{ids[0], ids[2], ids[3]},
           "Removing a middle entry changed the remaining order");
@@ -166,7 +170,7 @@ void removal() {
   set.remove(ids[0]);
   set.remove(ids[3]);
   require(order(set) == std::vector<SetEntryId>{ids[2]} &&
-              serialize_song_configuration(set.entry(ids[2]).configuration) == original &&
+              serialize_song_configuration(saved_song(set.entry(ids[2]))) == original &&
               std::get<std::filesystem::path>(set.entry(ids[2]).source) == configuration().stem_folder,
           "Removing boundary entries changed a remaining song");
   set.remove(ids[2]);

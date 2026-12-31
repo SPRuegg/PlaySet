@@ -17,10 +17,26 @@ namespace playset {
 using SetEntryId = std::uint64_t;
 using SetEntrySource = std::variant<std::filesystem::path, std::vector<std::filesystem::path>>;
 
+struct SetAudioTrack {
+  StemInfo source;
+  double volume = 1;
+  bool muted = false;
+  bool solo = false;
+};
+
+struct SetAudioConfiguration {
+  std::vector<SetAudioTrack> tracks;
+  SongMasterConfiguration master;
+  SongConfigurationTiming timing;
+  std::optional<SongArtwork> artwork;
+};
+
+using SetEntryConfiguration = std::variant<SongConfiguration, SetAudioConfiguration>;
+
 struct SetEntry {
   SetEntryId id;
   SetEntrySource source;
-  SongConfiguration configuration;
+  SetEntryConfiguration configuration;
 };
 
 // Owned by one control thread; never call from an audio callback.
@@ -32,6 +48,9 @@ public:
   SongSet &operator=(const SongSet &) = delete;
   [[nodiscard]] SetEntryId add(SetEntrySource source, SongConfiguration configuration);
   [[nodiscard]] SetEntryId add_and_activate(SetEntrySource source, SongConfiguration configuration);
+  [[nodiscard]] SetEntryId add_and_activate(SetEntrySource source, PreparedSong audio,
+                                           SongConfigurationTiming timing = {},
+                                           std::optional<SongArtwork> artwork = std::nullopt);
   [[nodiscard]] std::span<const SetEntry> entries() const noexcept;
   [[nodiscard]] const SetEntry &entry(SetEntryId id) const;
   void move(SetEntryId id, std::size_t position);
@@ -43,8 +62,9 @@ public:
 
 private:
   static void validate_source(const SetEntrySource &source);
+  [[nodiscard]] SetEntryId append(SetEntrySource source, SetEntryConfiguration configuration);
   void commit_activation(SetEntryId id, std::unique_ptr<Transport> replacement,
-                         std::optional<SongConfiguration> retained) noexcept;
+                         std::optional<SetEntryConfiguration> retained) noexcept;
   Transport::OutputFactory output_;
   VolumeSmoothing smoothing_;
   std::vector<SetEntry> entries_;

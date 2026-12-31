@@ -35,9 +35,13 @@ SongSet::SongSet(Transport::OutputFactory output, VolumeSmoothing smoothing)
 }
 
 SetEntryId SongSet::add(SetEntrySource source, SongConfiguration configuration) {
-  if (next_id_ == 0) throw std::overflow_error("Set entry identities have been exhausted.");
   validate_source(source);
   (void)serialize_song_configuration(configuration);
+  return append(std::move(source), std::move(configuration));
+}
+
+SetEntryId SongSet::append(SetEntrySource source, SetEntryConfiguration configuration) {
+  if (next_id_ == 0) throw std::overflow_error("Set entry identities have been exhausted.");
   const auto id = next_id_;
   entries_.push_back({id, std::move(source), std::move(configuration)});
   ++next_id_;
