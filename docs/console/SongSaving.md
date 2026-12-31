@@ -1,6 +1,6 @@
 # Song saving
 
-Use `save-as` and `save` in the [transport console](Transport.md) to keep the loaded song's source references, current mixer settings, and available timing in a `.plsong` file.
+Use `save-as` and `save` in the [transport console](Transport.md) to keep the loaded song's source references, current mixer settings, available timing, and artwork in a `.plsong` file.
 
 ## Your first save
 
@@ -58,6 +58,21 @@ Import selects a new song and clears the previous save destination. Use Save As 
 
 Tempo interpolation, section IDs, repeated names, order, and playback-relative positions stay as supplied. Pause, Stop, and Seek do not shift the saved timeline. Reopening and saving again preserves any missing timing collections too; a stem-only song does not acquire a guessed tempo or time signature.
 
+## Keeping artwork
+
+When the loaded song has a cover, Save and Save As embed its normalized PNG bytes and dimensions in the configuration. Enter `artwork` to check the image held by the console:
+
+```text
+artwork
+save-as "Example Song.plsong"
+open "Example Song.plsong"
+artwork
+```
+
+The two artwork readings should report the same dimensions and byte count. Reopening uses the embedded image, so you can remove or move the original cover file after saving. Later saves keep that image alongside your current mixer settings and timing. Saving does not search for a replacement cover in the stem folder.
+
+A song without artwork stays valid and leaves the optional field out. Invalid embedded artwork rejects an Open before replacing your current song; your cover and save destination remain available. Artwork does not contribute to stem fingerprints or change mixer settings. [SongConfiguration](../songs/SongConfiguration.md#optional-artwork) explains the image and file-size limits.
+
 ## Source checks and playback
 
 For newly loaded stems or an imported song, the console creates one [SongConfigurationCapture](../songs/SongConfigurationCapture.md) when saving is first requested and reuses it for later saves. The first successful capture establishes its expected fingerprints. Opening a saved configuration instead keeps its existing song and track IDs and uses its saved fingerprints as the baseline. Later saves recalculate those fingerprints and reject a collection mismatch or changed per-track assignment. Choosing another destination does not reset that source check.
@@ -73,3 +88,5 @@ The remembered destination and capture object belong to the loaded song in the c
 `test/song_save_console_test.py` sends commands to the real console using silent test output. It checks saved settings, reference records, duplicate audio, stable IDs, Save As destination changes, failed saves, quoted and relative paths, source mismatches, and preservation of stopped, paused, and playing states. These tests write only inside their temporary folders and never open an audio device.
 
 `test/song_timing_console_test.py` checks imported tempo ramps and time-signature changes, repeated section names, Save and Save As, reopening, partial and legacy timing, relinking renamed sources, and keeping the current song after failed loads or saves. The fixtures and audio are generated inside temporary folders.
+
+`test/song_artwork_console_test.py` checks saving imported project artwork, repeated Save and Save As, reopening after removing the original image, renamed replacement stems, songs without artwork, and preserving the current song after invalid loads or failed saves. It generates its own PNG and audio fixtures and uses silent output.

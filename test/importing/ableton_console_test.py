@@ -220,7 +220,7 @@ with tempfile.TemporaryDirectory(prefix="playset-ableton-console-") as temporary
     require(not errors and "artwork: PNG 2x1 bytes=" in output and "sections: count=2" in output and
             "0: Guide volume=1" in output, "Project startup lost audio, timing, or artwork: " + errors)
     output, errors = run(project_set, "artwork\nquit\n")
-    require(not errors and "No imported artwork" in output, "Direct .als import unexpectedly searched for artwork")
+    require(not errors and "No artwork" in output, "Direct .als import unexpectedly searched for artwork")
     second_set = project / "Other Set.als"
     create_set(second_set, [bass])
     output, errors = run(project, "quit\n", success=False)
@@ -240,11 +240,11 @@ with tempfile.TemporaryDirectory(prefix="playset-ableton-console-") as temporary
             "Rejected project import changed the previous song or destination")
     require(output.count("artwork: PNG 2x1") == 2 and
             output.count("timing: tempo-points=1 time-signatures=1") == 2 and
-            "No imported artwork" in output, "Import failure or Open mishandled session artwork")
+            "No artwork" in output, "Import failure or Open mishandled session artwork")
     output, errors = run(project, f"play\npause\nimport {quote(project)} {quote(second_set)}\n"
                         f"artwork\nimport {quote(file)}\nartwork\nquit\n", selection=project_set)
     require(not errors and output.count("Imported ") == 3 and
-            output.count("artwork: PNG 2x1") == 1 and "No imported artwork" in output,
+            output.count("artwork: PNG 2x1") == 1 and "No artwork" in output,
             "Paused project selection or importing without artwork failed: " + errors)
     second_set.unlink()
     output, errors = run(saved, f"import {quote(project)}\nartwork\nplay\nimport {quote(project)}\n"
@@ -255,7 +255,7 @@ with tempfile.TemporaryDirectory(prefix="playset-ableton-console-") as temporary
             "Project command validation or playing guard discarded artwork: " + errors)
     cover.write_text("invalid artwork")
     output, errors = run(project, "artwork\nstatus\nquit\n")
-    require(not errors and "No imported artwork" in output and "stopped: 0 / 1 seconds" in output,
+    require(not errors and "No artwork" in output and "stopped: 0 / 1 seconds" in output,
             "Invalid optional artwork prevented project importing")
     empty_project = folder / "Empty project"
     empty_project.mkdir()

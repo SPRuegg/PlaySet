@@ -276,6 +276,11 @@ foreach(case IN ITEMS imported restoration relinking)
     "${CMAKE_CURRENT_SOURCE_DIR}/song_timing_console_test.py" "$<TARGET_FILE:transport_console_driver>" "${case}")
   set_tests_properties(console.song_timing_${case} PROPERTIES TIMEOUT 30)
 endforeach()
+foreach(case IN ITEMS saving opening relinking)
+  add_test(NAME console.song_artwork_${case} COMMAND "${Python3_EXECUTABLE}"
+    "${CMAKE_CURRENT_SOURCE_DIR}/song_artwork_console_test.py" "$<TARGET_FILE:transport_console_driver>" "${case}")
+  set_tests_properties(console.song_artwork_${case} PROPERTIES TIMEOUT 30)
+endforeach()
 
 add_executable(transport_console_test transport_console_test.cpp console_audio_output.cpp)
 target_link_libraries(transport_console_test PRIVATE PlaySet::Console)
