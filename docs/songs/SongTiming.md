@@ -77,4 +77,6 @@ Here, playback begins at 120 BPM in 4/4. At beat 16, the tempo changes to 90 BPM
 
 These structs hold values; they do not validate changes you make directly. The importer supplies ordered, finite positions, positive BPM, and supported time signatures. It limits each source timing event collection to 100,000 points.
 
+To keep tempo, time signatures, or sections in a saved configuration, use the independently optional collections in [SongConfiguration](SongConfiguration.md#optional-timing). These reuse the same point and section types without storing raw locators.
+
 Use [TempoMap](../importing/timing/TempoMap.md) when you need to convert between beats and seconds. It validates tempo points when you construct it.

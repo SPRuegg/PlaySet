@@ -8,16 +8,26 @@ FetchContent_Declare(nlohmann_json
 )
 FetchContent_MakeAvailable(nlohmann_json)
 
+find_package(ZLIB REQUIRED)
+find_library(SONG_IMAGEIO ImageIO REQUIRED)
+find_library(SONG_COREGRAPHICS CoreGraphics REQUIRED)
+find_library(SONG_COREFOUNDATION CoreFoundation REQUIRED)
+
 add_library(playset_songs STATIC
+  song_configuration_artwork.cpp
+  macos/song_artwork_validation.cpp
   song_configuration.cpp
   song_configuration_reader.cpp
   song_configuration_validation.cpp
+  song_configuration_timing_validation.cpp
+  song_configuration_timing.cpp
   song_configuration_relink.cpp
   song_file.cpp
   macos/atomic_song_file.cpp
 )
 add_library(PlaySet::Songs ALIAS playset_songs)
-target_link_libraries(playset_songs PUBLIC PlaySet::Audio PRIVATE nlohmann_json::nlohmann_json)
+target_link_libraries(playset_songs PUBLIC PlaySet::Audio PRIVATE nlohmann_json::nlohmann_json ZLIB::ZLIB
+  "${SONG_IMAGEIO}" "${SONG_COREGRAPHICS}" "${SONG_COREFOUNDATION}")
 target_compile_features(playset_songs PUBLIC cxx_std_20)
 set_target_properties(playset_songs PROPERTIES CXX_EXTENSIONS OFF)
 target_compile_options(playset_songs PRIVATE -Wall -Wextra -Wpedantic)

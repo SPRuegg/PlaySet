@@ -65,9 +65,11 @@ Enter `artwork` to see the loaded thumbnail's dimensions and encoded byte count:
 artwork: PNG 256x256 bytes=12345
 ```
 
-The byte count varies with the image. This command reports what is already held in memory; it does not reread the file or display the image. If no usable cover was found, you see `No imported artwork is available for this song.`
+The byte count varies with the image. This command reports what is already held in memory; it does not reread the file or display the image. If no usable cover was found, you see `No artwork is available for this song.`
 
-Transport operations keep the imported artwork. Failed imports keep the previous cover, and a successful import replaces it, including clearing it when the new song has none. Opening a `.plsong` clears the console's imported artwork too.
+Transport operations keep the imported artwork. Failed imports keep the previous cover, and a successful import replaces it, including clearing it when the new song has none. Opening a `.plsong` restores its embedded cover, or clears the previous cover when none was saved.
+
+Use `save-as` to keep the imported cover with the song configuration. After reopening, `artwork` reports that saved image even if the original `Album.jpg` or `Album.png` has moved or disappeared. Later Save and Save As commands retain the same normalized PNG bytes. See [Song saving](SongSaving.md).
 
 ## Inspecting timing
 
@@ -89,7 +91,7 @@ section-1: "Chorus" start=8 end=20
 
 All displayed positions are relative to the audio's start. For ramps, `linear` describes BPM changing across beats; `step` holds the current value until the next point. Repeated section names remain separate entries.
 
-Missing locators are allowed, so the `sections` command can show `sections: count=0`. Malformed optional locators produce warnings on the error stream without preventing importing. Failed imports leave the current timing available. Opening another song clears the previous imported timing.
+Missing locators are allowed, so the `sections` command can show `sections: count=0`. Malformed optional locators produce warnings on the error stream without preventing importing. Failed imports leave the current timing available. Opening another song replaces this timing with its saved values, or clears it when that song has none. Use `save-as` to keep the imported timing and mixer settings in a `.plsong`; see [Song saving](SongSaving.md).
 
 ## Failed imports
 

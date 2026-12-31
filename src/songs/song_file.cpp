@@ -32,7 +32,7 @@ SongConfiguration read_song_configuration(const std::filesystem::path &file) {
     throw std::invalid_argument("The song configuration must be an existing regular file.");
   const auto size = std::filesystem::file_size(file);
   if (size > maximum_song_configuration_bytes)
-    throw std::invalid_argument("Song configuration exceeds the 1 MiB size limit.");
+    throw std::invalid_argument("Song configuration exceeds the 2 MiB size limit.");
   std::ifstream input(file, std::ios::binary);
   if (!input) throw std::runtime_error("Could not open the song configuration file.");
   std::string text;
@@ -42,7 +42,7 @@ SongConfiguration read_song_configuration(const std::filesystem::path &file) {
     input.read(buffer.data(), buffer.size());
     const auto count = static_cast<std::size_t>(input.gcount());
     if (count > maximum_song_configuration_bytes - text.size())
-      throw std::invalid_argument("Song configuration exceeds the 1 MiB size limit.");
+      throw std::invalid_argument("Song configuration exceeds the 2 MiB size limit.");
     text.append(buffer.data(), count);
   }
   if (input.bad() || !input.eof()) throw std::runtime_error("Could not read the complete song configuration file.");
