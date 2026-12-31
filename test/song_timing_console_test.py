@@ -122,7 +122,7 @@ def restoration(folder):
         partial_file = folder / "Partial.plsong"
         partial_file.write_text(json.dumps(partial))
         output, errors = run(file, f"open {quote(partial_file)}\ntiming\nsections\nsave\nquit\n", folder)
-        partial["schemaVersion"] = 2
+        partial["schemaVersion"] = 3
         require(not errors and read(partial_file) == partial,
                 "Saving partial or legacy timing invented or dropped collections: " + errors)
         if timing is None:

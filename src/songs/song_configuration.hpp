@@ -2,6 +2,7 @@
 
 #include "audio/fingerprinting/stem_collection.hpp"
 #include "song_timing.hpp"
+#include "song_artwork.hpp"
 
 #include <cstddef>
 #include <cstdint>
@@ -13,8 +14,8 @@
 
 namespace playset {
 
-inline constexpr std::uint32_t song_schema_version = 2;
-inline constexpr std::size_t maximum_song_configuration_bytes = 1024 * 1024;
+inline constexpr std::uint32_t song_schema_version = 3;
+inline constexpr std::size_t maximum_song_configuration_bytes = 2 * 1024 * 1024;
 
 struct SongTrackConfiguration {
   std::string id;
@@ -47,6 +48,7 @@ struct SongConfiguration {
   std::vector<SongTrackConfiguration> tracks;
   SongMasterConfiguration master;
   SongConfigurationTiming timing;
+  std::optional<SongArtwork> artwork;
 };
 
 // Validates and returns JSON without accessing source audio or writing a file.
