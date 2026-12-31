@@ -1,6 +1,7 @@
 #include "songs/song_configuration_capture.hpp"
 #include "playback/transport/transport.hpp"
 #include "fixture_support.hpp"
+#include "importing/artwork_fixture.hpp"
 
 #include <array>
 #include <fstream>
@@ -213,6 +214,45 @@ void restored_identity() {
   require(restored.capture().id == saved.id, "A failed independent capture changed saved identity");
 }
 
+void artwork() {
+  Loaded loaded;
+  const auto file = loaded.folder.path / "Album.png";
+  auto cover = make_song_artwork(file, 32, 16);
+  const auto original_png = cover.png;
+  SongConfigurationCapture plain(*loaded.transport, loaded.folder.path);
+  const auto plain_song = plain.capture();
+  SongConfigurationCapture capture(*loaded.transport, loaded.folder.path, {}, cover);
+  fs::remove(file);
+  cover.png.clear();
+  auto first = capture.capture();
+  require(first.artwork && first.artwork->png == original_png && first.artwork->width == 32 &&
+      first.artwork->height == 16 && first.fingerprint == plain_song.fingerprint && !plain_song.artwork,
+      "Capture lost artwork ownership or allowed artwork to affect fingerprints");
+  SongConfigurationCapture continuing(*loaded.transport, first);
+  loaded.transport->seek(0.25);
+  loaded.transport->play();
+  loaded.transport->set_track_volume(0, 0.375);
+  loaded.transport->set_master_muted(true);
+  const auto before = loaded.transport->snapshot();
+  auto expected = first;
+  expected.tracks[0].volume = 0.375;
+  expected.master.muted = true;
+  require(serialize_song_configuration(continuing.capture()) == serialize_song_configuration(expected),
+      "Continued capture changed artwork, identity, or unrelated settings");
+  first.artwork->png.clear();
+  require(capture.capture().artwork->png == original_png && continuing.capture().artwork->png == original_png,
+      "Editing a returned configuration changed stored artwork");
+  auto invalid = expected.artwork;
+  invalid->width = 0;
+  rejects([&] { SongConfigurationCapture wrong(*loaded.transport, loaded.folder.path, {}, invalid); });
+  auto wrong = expected;
+  wrong.artwork = invalid;
+  rejects([&] { SongConfigurationCapture wrong_capture(*loaded.transport, wrong); });
+  const auto after = loaded.transport->snapshot();
+  require(after.status == before.status && after.position_seconds == before.position_seconds && loaded.output_count == 1,
+      "Artwork capture or validation changed playback or recreated output");
+}
+
 void timing() {
   Loaded loaded;
   SongTiming imported{
@@ -261,6 +301,7 @@ int main(int argc, char *argv[]) {
     else if (test == "failures") failures();
     else if (test == "restored_identity") restored_identity();
     else if (test == "timing") timing();
+    else if (test == "artwork") artwork();
     else throw std::runtime_error("Unknown song capture test case");
   } catch (const std::exception &error) {
     std::cerr << error.what() << '\n';

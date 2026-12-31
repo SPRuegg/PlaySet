@@ -57,6 +57,7 @@ LoadedSong load(const std::vector<fs::path> &paths, const std::optional<fs::path
     if (!directory && extension(source) == ".plsong") {
       song.configuration = read_song_configuration(source);
       song.timing = restore_song_timing(song.configuration->timing);
+      song.artwork = song.configuration->artwork;
       song.transport = restore_song_configuration(*song.configuration);
       return song;
     }
@@ -89,6 +90,7 @@ LoadedSong relink(const fs::path &file, const fs::path &replacement_folder) {
   song.source = source.string();
   song.configuration = std::move(restored.configuration);
   song.timing = restore_song_timing(song.configuration->timing);
+  song.artwork = song.configuration->artwork;
   song.transport = std::move(restored.transport);
   return song;
 }
