@@ -49,4 +49,6 @@ Keep entry IDs when you need to refer to songs later. Views and references retur
 
 ## Ownership
 
-Use this API on one control thread, outside the audio callback. Entries own their paths and configuration values; they do not keep audio decoders or playback buffers open. The set lives in memory and does not write changes to disk.
+Use this API on one control thread, outside the audio callback. Entries own their paths and configuration values. Adding entries does not keep audio decoders or playback buffers open. The set lives in memory and does not write changes to disk.
+
+You can [activate an entry](SongSetPlayback.md) to give it playback resources. The set owns that transport and keeps its entry identity separate from its position in the song order. You cannot copy or move the set itself.

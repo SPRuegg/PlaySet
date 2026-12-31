@@ -1,6 +1,6 @@
-add_library(playset_set STATIC song_set.cpp)
+add_library(playset_set STATIC song_set.cpp song_set_playback.cpp)
 add_library(PlaySet::Set ALIAS playset_set)
-target_link_libraries(playset_set PUBLIC PlaySet::Songs)
+target_link_libraries(playset_set PUBLIC PlaySet::SongPlayback)
 target_compile_features(playset_set PUBLIC cxx_std_20)
 set_target_properties(playset_set PROPERTIES CXX_EXTENSIONS OFF)
 target_compile_options(playset_set PRIVATE -Wall -Wextra -Wpedantic)

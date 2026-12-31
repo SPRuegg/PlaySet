@@ -1,10 +1,13 @@
 #pragma once
 
 #include "songs/song_configuration.hpp"
+#include "playback/transport/transport.hpp"
 
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
+#include <memory>
+#include <optional>
 #include <span>
 #include <variant>
 #include <vector>
@@ -23,14 +26,26 @@ struct SetEntry {
 // Owned by one control thread; never call from an audio callback.
 class SongSet {
 public:
+  explicit SongSet(Transport::OutputFactory output = make_audio_output,
+                   VolumeSmoothing smoothing = VolumeSmoothing::exponential);
+  SongSet(const SongSet &) = delete;
+  SongSet &operator=(const SongSet &) = delete;
   [[nodiscard]] SetEntryId add(SetEntrySource source, SongConfiguration configuration);
   [[nodiscard]] std::span<const SetEntry> entries() const noexcept;
   [[nodiscard]] const SetEntry &entry(SetEntryId id) const;
   void move(SetEntryId id, std::size_t position);
+  void activate(SetEntryId id);
+  [[nodiscard]] std::optional<SetEntryId> active_entry() const noexcept;
+  [[nodiscard]] Transport *transport() noexcept;
+  [[nodiscard]] const Transport *transport() const noexcept;
 
 private:
+  Transport::OutputFactory output_;
+  VolumeSmoothing smoothing_;
   std::vector<SetEntry> entries_;
   SetEntryId next_id_ = 1;
+  std::optional<SetEntryId> active_id_;
+  std::unique_ptr<Transport> transport_;
 };
 
 } // namespace playset

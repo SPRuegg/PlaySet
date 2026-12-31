@@ -29,6 +29,11 @@ static_assert(std::is_nothrow_move_constructible_v<SetEntry> &&
 
 } // namespace
 
+SongSet::SongSet(Transport::OutputFactory output, VolumeSmoothing smoothing)
+    : output_(std::move(output)), smoothing_(smoothing) {
+  if (!output_) throw std::invalid_argument("A song set requires a playback output factory.");
+}
+
 SetEntryId SongSet::add(SetEntrySource source, SongConfiguration configuration) {
   if (next_id_ == 0) throw std::overflow_error("Set entry identities have been exhausted.");
   validate_source(source);
