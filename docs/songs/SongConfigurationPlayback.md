@@ -10,7 +10,8 @@ Declared in `src/songs/song_configuration_playback.hpp`:
 [[nodiscard]] std::unique_ptr<Transport> restore_song_configuration(
     const SongConfiguration &song,
     Transport::OutputFactory output = make_audio_output,
-    VolumeSmoothing smoothing = VolumeSmoothing::exponential);
+    VolumeSmoothing smoothing = VolumeSmoothing::exponential,
+    SongSourceScope scope = SongSourceScope::complete_folder);
 ```
 
 Link your target to `PlaySet::SongPlayback`. This adapter connects the song format to playback; `PlaySet::Songs` still lets you read and save configuration data without creating a transport.
@@ -27,7 +28,9 @@ auto transport = playset::restore_song_configuration(configuration);
 
 Reading checks the document first. Restoration then resolves `stemFolder` and opens the audio directly inside that folder using [prepare_stems()](../audio/loading/PreparedSong.md#example). Every saved track must be present, and the folder's WAV or M4A track list must match the configuration. Unrelated files with other extensions are ignored.
 
-The normal source requirements still apply: use WAV or M4A throughout the folder, with matching sample rates and mono or stereo sources. Playback keeps the original sample rate and uses the longest stem's duration. It does not resample the sources to a fixed rate.
+That is the default `SongSourceScope::complete_folder` behavior. When restoring an in-memory selection, you can pass `SongSourceScope::configured_tracks` as the fourth argument instead. It opens only the filenames recorded in the configuration and leaves other files out. [SongSet](../set/SongSetPlayback.md) uses this scope so an entry can return to its chosen stems without rediscovering the folder. Both scopes check every selected source, its fingerprint, and whether its file changed during preparation. An unsupported scope value is rejected.
+
+The normal source requirements still apply: use WAV or M4A throughout the selected collection, with matching sample rates and mono or stereo sources. Playback keeps the original sample rate and uses the longest stem's duration. It does not resample the sources to a fixed rate.
 
 If the source folder has moved or the files have been renamed, use [relinked restoration](SongConfigurationRelink.md#restoring-playback) to verify a replacement folder and receive updated source locations alongside stopped playback. Regular restoration keeps the saved filename assignments; it does not search for replacements on its own.
 
@@ -85,4 +88,4 @@ Call this function on your control thread, outside the audio callback. It perfor
 
 Failure checks keep an existing transport playing and verify that its position, settings, and output remain intact. These tests do not open an audio device.
 
-`test/song_source_change_test.cpp` replaces a file after its playback reader opens, before fingerprinting starts. The replacement matches the saved fingerprint, but the load must still fail because the reader holds the earlier file. The test controls that preparation boundary without adding a hook to the public API.
+`test/song_source_change_test.cpp` replaces a file after its playback reader opens, before fingerprinting starts. The replacement matches the saved fingerprint, but the load must still fail because the reader holds the earlier file. It checks both source scopes and controls that preparation boundary without adding a hook to the public API.

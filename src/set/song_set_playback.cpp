@@ -38,7 +38,8 @@ void SongSet::activate(SetEntryId id) {
   std::optional<SongConfiguration> retained;
   if (transport_) retained = retain_mixer(current->configuration, *transport_);
   const auto &configuration = current == selected && retained ? *retained : selected->configuration;
-  auto replacement = restore_song_configuration(configuration, output_, smoothing_);
+  auto replacement = restore_song_configuration(configuration, output_, smoothing_,
+                                                 SongSourceScope::configured_tracks);
 
   if (retained) current->configuration = std::move(*retained);
   transport_.swap(replacement);

@@ -24,6 +24,8 @@ The configuration returned by `entry()` contains the settings retained at the la
 
 The selected entry is prepared and its stems verified before the current transport is replaced. If a source is missing, verification fails, or output initialization fails, activation throws and the current song stays active. A playing song keeps playing rather than being paused or reset. The set's order and stored configurations stay unchanged too.
 
+Activation opens only the tracks recorded in that entry's configuration, in their recorded order. Other audio files in the folder are left out. This matters when you added an individual file selection or imported a Live Set that references only some of the folder's stems. The musical collection and each track's fingerprint are still verified before switching.
+
 An unknown entry ID throws `std::out_of_range`. Source verification uses the existing [song restoration checks](../songs/SongConfigurationPlayback.md) and reports `SongSourceError` when the stems cannot be restored.
 
 Retaining the outgoing mixer settings does not reread or fingerprint its source files. If those files have moved since the song was loaded, you can still switch to another valid entry. Returning to the unavailable entry requires its sources to be readable and verified again.

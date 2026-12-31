@@ -27,11 +27,25 @@ Each `SetEntry` holds three things:
 | --- | --- |
 | `id` | The identity of this occurrence in the set. |
 | `source` | The source path or explicit list of audio files. |
-| `configuration` | An owned copy of the song configuration, including track and master settings. |
+| `configuration` | An owned copy of the song configuration, including track and master settings and any timing or artwork. |
 
 An entry ID is different from a song ID. If you add the same song twice, both entries keep the original song and track IDs, but their entry IDs differ. Changing the configuration you supplied after adding it does not change either stored entry.
 
 Entry IDs are nonzero unsigned 64-bit values, assigned within each set. Treat them as handles for that set rather than as globally unique song identities. They stay with their entries when you reorder songs.
+
+## Timing and artwork
+
+You can use the existing song reader, audio loader, and import APIs to prepare songs before adding them. For a saved song, pass the configuration returned by `read_song_configuration()`. For a loaded audio collection or import, use `SongConfigurationCapture` to capture its configuration, including any imported timing and artwork.
+
+Each entry keeps the optional tempo map, time-signature changes, and sections in `configuration.timing`. Section IDs, repeated names, order, and boundaries stay as supplied. Use `restore_song_timing(entry.configuration.timing)` when you want those values as a runtime `SongTiming`.
+
+The cover is available through `configuration.artwork`, which owns its PNG bytes and dimensions. You do not need the original image file to keep showing it. Adding the same song again makes an independent copy of its metadata as well as its mixer settings.
+
+Stem-only songs and older saved configurations can have no timing or artwork. The set leaves missing information absent, and keeps an explicitly empty section list distinct from an omitted one. Switching to a song with no cover or timing does not give it the previous song's information.
+
+The source field remembers what you originally selected. Activation uses the configuration's recorded track list, so switching back does not reread an import document or saved configuration and overwrite your in-memory settings. The source audio must still be available and pass verification. For individual audio selections, the existing configuration format requires the selected stems to share a folder and have distinct filenames.
+
+Invalid supplied timing or artwork makes `add()` fail before the set changes. Reordering, switching, and removing other entries preserve a remaining entry's metadata without writing it back to its source.
 
 ## Reading and reordering
 
