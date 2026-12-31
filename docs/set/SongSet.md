@@ -1,0 +1,52 @@
+# SongSet
+
+`SongSet` keeps an ordered collection of songs in memory. You can add the same song more than once; each occurrence gets its own entry identity and its own copy of the song's settings.
+
+Declared in `src/set/song_set.hpp`, and available through the `PlaySet::Set` CMake target.
+
+## Adding an entry
+
+Pass the song's source and an already prepared `SongConfiguration` to `add()`:
+
+```cpp
+playset::SongSet set;
+const auto entry_id = set.add(source_path, configuration);
+```
+
+`source_path` is an absolute file or folder path. It can identify a saved song, a Live Set, a project folder, or a stem folder. For an individually selected audio collection, pass a `std::vector<std::filesystem::path>` instead. The entry keeps those paths in the order you supplied.
+
+You supply the configuration separately, after using the existing loading or capture APIs. `add()` checks that configuration using the same validation as song serialization, and checks that the source paths are absolute and contain no null characters. An explicit file selection must contain between 1 and 256 paths.
+
+Adding an entry does not open files, verify fingerprints, or start playback. You are responsible for preparing the configuration from the supplied source before adding it. If validation or storing the new entry fails, the existing entries and their order stay unchanged.
+
+## Identity and independent settings
+
+Each `SetEntry` holds three things:
+
+| Field | What it keeps |
+| --- | --- |
+| `id` | The identity of this occurrence in the set. |
+| `source` | The source path or explicit list of audio files. |
+| `configuration` | An owned copy of the song configuration, including track and master settings. |
+
+An entry ID is different from a song ID. If you add the same song twice, both entries keep the original song and track IDs, but their entry IDs differ. Changing the configuration you supplied after adding it does not change either stored entry.
+
+Entry IDs are nonzero unsigned 64-bit values, assigned within each set. Treat them as handles for that set rather than as globally unique song identities. They stay with their entries when you reorder songs.
+
+## Reading and reordering
+
+Use `entries()` to read the current song order, or `entry(entry_id)` to find one entry. Both provide read-only access, so you cannot accidentally change an entry's identity or edit its stored configuration through them. Looking up an unknown ID throws `std::out_of_range`.
+
+To move a song, supply its entry ID and its final position in the order:
+
+```cpp
+set.move(entry_id, 0); // Move this entry to the beginning.
+```
+
+Positions start at zero. In a set of four songs, moving an entry to position `3` puts it last. The other songs keep their relative order, and moving an entry to its current position leaves the order unchanged. An unknown ID or a position outside the current order throws `std::out_of_range` without changing the set.
+
+Keep entry IDs when you need to refer to songs later. Views and references returned by `entries()` and `entry()` should be reacquired after adding or reordering entries, since storage can move and positions can change.
+
+## Ownership
+
+Use this API on one control thread, outside the audio callback. Entries own their paths and configuration values; they do not keep audio decoders or playback buffers open. The set lives in memory and does not write changes to disk.

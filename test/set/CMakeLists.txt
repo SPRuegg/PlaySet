@@ -1,0 +1,8 @@
+add_executable(song_set_test song_set_test.cpp)
+target_link_libraries(song_set_test PRIVATE PlaySet::Set)
+set_target_properties(song_set_test PROPERTIES CXX_EXTENSIONS OFF)
+target_compile_options(song_set_test PRIVATE -Wall -Wextra -Wpedantic)
+foreach(case IN ITEMS entries ordering failures)
+  add_test(NAME set.${case} COMMAND song_set_test "${case}")
+  set_tests_properties(set.${case} PROPERTIES TIMEOUT 10)
+endforeach()
