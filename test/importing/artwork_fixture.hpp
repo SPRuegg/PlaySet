@@ -1,10 +1,14 @@
 #pragma once
 
+#include "songs/song_artwork.hpp"
+
 #include <CoreFoundation/CoreFoundation.h>
 #include <CoreGraphics/CoreGraphics.h>
 #include <ImageIO/ImageIO.h>
 
 #include <filesystem>
+#include <fstream>
+#include <iterator>
 #include <memory>
 #include <stdexcept>
 #include <type_traits>
@@ -41,6 +45,13 @@ inline void write_artwork(const std::filesystem::path &file, std::size_t width, 
   if (!properties) throw std::runtime_error("Could not create fixture metadata");
   CGImageDestinationAddImage(destination.get(), image.get(), properties.get());
   if (!CGImageDestinationFinalize(destination.get())) throw std::runtime_error("Could not encode fixture image");
+}
+
+inline SongArtwork make_song_artwork(const std::filesystem::path &file, std::uint32_t width, std::uint32_t height) {
+  write_artwork(file, width, height);
+  std::ifstream input(file, std::ios::binary);
+  if (!input) throw std::runtime_error("Could not read fixture image");
+  return {{std::istreambuf_iterator<char>(input), {}}, width, height};
 }
 
 } // namespace playset::test

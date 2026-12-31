@@ -73,7 +73,8 @@ void validation() {
     rejects_change([&](auto &json) { json.at(location) = nullptr; });
   }
   for (const auto *pointer : {"/schemaVersion", "/fingerprint/version", "/tracks/0/fingerprint/version"}) {
-    for (const auto &value : {Json(0), Json(2), Json(-1), Json(1.0), Json(true), Json("1"),
+    const auto unsupported = std::string_view(pointer) == "/schemaVersion" ? song_schema_version + 1 : 2;
+    for (const auto &value : {Json(0), Json(unsupported), Json(-1), Json(1.0), Json(true), Json("1"),
                               Json(4294967296ULL), Json(18446744073709551615ULL)})
       rejects_change([&](auto &json) { json[Json::json_pointer(pointer)] = value; });
   }

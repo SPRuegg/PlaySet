@@ -139,16 +139,16 @@ with tempfile.TemporaryDirectory(prefix="playset-ableton-console-") as temporary
             "Failed imports changed playback, mixer settings, or save destination")
     require(invalid.read_bytes() == invalid_bytes and bass.exists(), "Import modified rejected files or source audio")
 
-    rejected_save = folder / "Imported.plsong"
+    imported_save = folder / "Imported.plsong"
     output, errors = run(saved, f"import {quote(file)}\nstatus\ntracks\ntiming\nsections\n"
-                        f"save\nsave-as {quote(rejected_save)}\nplay\npause\nseek 0.25\ntiming\nsections\n"
+                        f"save\nsave-as {quote(imported_save)}\nplay\npause\nseek 0.25\ntiming\nsections\n"
                         f"import {quote(invalid)}\nopen {quote(folder / 'Missing.plsong')}\ntiming\nsections\n"
                         f"open {quote(saved)}\ntiming\nsections\nsave\nquit\n")
-    require(errors.count("Imported songs cannot be saved") == 2 and not rejected_save.exists(),
-            "An incomplete imported configuration was saved")
+    require(errors.count("PlaySet:") == 3 and "Choose a destination with save-as first." in errors and
+            imported_save.exists(), "Import did not reset the destination or allow Save As: " + errors)
     require(output.count("timing: tempo-points=1 time-signatures=1") == 3 and
-            "No imported timing is available for this song." in output and
-            "No imported sections are available for this song." in output and
+            "No timing is available for this song." in output and
+            "No sections are available for this song." in output and
             output.count("sections: count=2") == 3,
             "Transport operations, failed importing, or Open mishandled session timing")
     require("stopped: 0 / 1 seconds; master-volume=1 master-mute=off" in output and
@@ -220,7 +220,7 @@ with tempfile.TemporaryDirectory(prefix="playset-ableton-console-") as temporary
     require(not errors and "artwork: PNG 2x1 bytes=" in output and "sections: count=2" in output and
             "0: Guide volume=1" in output, "Project startup lost audio, timing, or artwork: " + errors)
     output, errors = run(project_set, "artwork\nquit\n")
-    require(not errors and "No imported artwork" in output, "Direct .als import unexpectedly searched for artwork")
+    require(not errors and "No artwork" in output, "Direct .als import unexpectedly searched for artwork")
     second_set = project / "Other Set.als"
     create_set(second_set, [bass])
     output, errors = run(project, "quit\n", success=False)
@@ -240,11 +240,11 @@ with tempfile.TemporaryDirectory(prefix="playset-ableton-console-") as temporary
             "Rejected project import changed the previous song or destination")
     require(output.count("artwork: PNG 2x1") == 2 and
             output.count("timing: tempo-points=1 time-signatures=1") == 2 and
-            "No imported artwork" in output, "Import failure or Open mishandled session artwork")
+            "No artwork" in output, "Import failure or Open mishandled session artwork")
     output, errors = run(project, f"play\npause\nimport {quote(project)} {quote(second_set)}\n"
                         f"artwork\nimport {quote(file)}\nartwork\nquit\n", selection=project_set)
     require(not errors and output.count("Imported ") == 3 and
-            output.count("artwork: PNG 2x1") == 1 and "No imported artwork" in output,
+            output.count("artwork: PNG 2x1") == 1 and "No artwork" in output,
             "Paused project selection or importing without artwork failed: " + errors)
     second_set.unlink()
     output, errors = run(saved, f"import {quote(project)}\nartwork\nplay\nimport {quote(project)}\n"
@@ -255,7 +255,7 @@ with tempfile.TemporaryDirectory(prefix="playset-ableton-console-") as temporary
             "Project command validation or playing guard discarded artwork: " + errors)
     cover.write_text("invalid artwork")
     output, errors = run(project, "artwork\nstatus\nquit\n")
-    require(not errors and "No imported artwork" in output and "stopped: 0 / 1 seconds" in output,
+    require(not errors and "No artwork" in output and "stopped: 0 / 1 seconds" in output,
             "Invalid optional artwork prevented project importing")
     empty_project = folder / "Empty project"
     empty_project.mkdir()
@@ -264,11 +264,18 @@ with tempfile.TemporaryDirectory(prefix="playset-ableton-console-") as temporary
             "Empty project import changed the loaded configuration")
 
     for name in ["tone.m4a", "tone-alac.m4a"]:
-        path = folder / name
+        compressed_stems = folder / (name + "-stems")
+        compressed_stems.mkdir()
+        path = compressed_stems / name
         shutil.copyfile(pathlib.Path(sys.argv[2]) / name, path)
         # The generated compressed fixtures contain 11,025 frames at 44.1 kHz.
         compressed_set = folder / (name + ".als")
         create_set(compressed_set, [path], duration=0.25)
-        output, errors = run(compressed_set, "status\ntracks\ntiming\nsections\nquit\n")
-        require(not errors and "stopped: 0 / 0.25 seconds" in output,
-                "Compressed collection import failed: " + errors)
+        compressed_save = folder / (name + ".plsong")
+        output, errors = run(compressed_set, f"status\ntracks\ntiming\nsections\nsave-as {quote(compressed_save)}\nquit\n")
+        require(not errors and "stopped: 0 / 0.25 seconds" in output and compressed_save.exists(),
+                "Compressed collection import or saving failed: " + errors)
+        reopened, errors = run(compressed_save, "timing\nsections\nstatus\nquit\n")
+        require(not errors and "tempo: beat=0 bpm=120 interpolation=step" in reopened and
+                "meter: beat=0 4/4" in reopened and "stopped: 0 / 0.25 seconds" in reopened,
+                "Compressed song timing did not reopen: " + errors)

@@ -1,6 +1,7 @@
 #include "songs/song_configuration_capture.hpp"
 #include "playback/transport/transport.hpp"
 #include "fixture_support.hpp"
+#include "importing/artwork_fixture.hpp"
 
 #include <array>
 #include <fstream>
@@ -184,6 +185,8 @@ void restored_identity() {
   saved.id = "restored-song";
   saved.tracks[0].id = "persistent-42";
   saved.tracks[1].id = "persistent-7";
+  saved.timing.tempo_map = std::vector<TempoPoint>{{0, 120, TempoInterpolation::linear}, {1, 90}};
+  saved.timing.sections = std::vector<SongSection>{};
   SongConfigurationCapture restored(*loaded.transport, saved);
   loaded.transport->set_track_volume(0, 0.375);
   const auto current = restored.capture();
@@ -191,6 +194,10 @@ void restored_identity() {
               current.tracks[1].id == "persistent-7" && current.tracks[0].volume == 0.375 &&
               current.fingerprint == saved.fingerprint,
           "Restored capture lost saved identities, verification baseline, or live edits");
+  auto expected = saved;
+  expected.tracks[0].volume = 0.375;
+  require(serialize_song_configuration(current) == serialize_song_configuration(expected),
+          "Restored capture changed timing, supplied empty sections, or missing time signatures");
   auto wrong = saved;
   wrong.tracks.pop_back();
   rejects([&] { SongConfigurationCapture invalid(*loaded.transport, wrong); });
@@ -206,6 +213,83 @@ void restored_identity() {
   rejects([&] { (void)mismatched.capture(); });
   require(restored.capture().id == saved.id, "A failed independent capture changed saved identity");
 }
+
+void artwork() {
+  Loaded loaded;
+  const auto file = loaded.folder.path / "Album.png";
+  auto cover = make_song_artwork(file, 32, 16);
+  const auto original_png = cover.png;
+  SongConfigurationCapture plain(*loaded.transport, loaded.folder.path);
+  const auto plain_song = plain.capture();
+  SongConfigurationCapture capture(*loaded.transport, loaded.folder.path, {}, cover);
+  fs::remove(file);
+  cover.png.clear();
+  auto first = capture.capture();
+  require(first.artwork && first.artwork->png == original_png && first.artwork->width == 32 &&
+      first.artwork->height == 16 && first.fingerprint == plain_song.fingerprint && !plain_song.artwork,
+      "Capture lost artwork ownership or allowed artwork to affect fingerprints");
+  SongConfigurationCapture continuing(*loaded.transport, first);
+  loaded.transport->seek(0.25);
+  loaded.transport->play();
+  loaded.transport->set_track_volume(0, 0.375);
+  loaded.transport->set_master_muted(true);
+  const auto before = loaded.transport->snapshot();
+  auto expected = first;
+  expected.tracks[0].volume = 0.375;
+  expected.master.muted = true;
+  require(serialize_song_configuration(continuing.capture()) == serialize_song_configuration(expected),
+      "Continued capture changed artwork, identity, or unrelated settings");
+  first.artwork->png.clear();
+  require(capture.capture().artwork->png == original_png && continuing.capture().artwork->png == original_png,
+      "Editing a returned configuration changed stored artwork");
+  auto invalid = expected.artwork;
+  invalid->width = 0;
+  rejects([&] { SongConfigurationCapture wrong(*loaded.transport, loaded.folder.path, {}, invalid); });
+  auto wrong = expected;
+  wrong.artwork = invalid;
+  rejects([&] { SongConfigurationCapture wrong_capture(*loaded.transport, wrong); });
+  const auto after = loaded.transport->snapshot();
+  require(after.status == before.status && after.position_seconds == before.position_seconds && loaded.output_count == 1,
+      "Artwork capture or validation changed playback or recreated output");
+}
+
+void timing() {
+  Loaded loaded;
+  SongTiming imported{
+      {{0, 120, TempoInterpolation::linear}, {1, 90}},
+      {{0, 4, 4}, {1, 7, 8}},
+      {{"locator-8", "Verse", 0.25, 0.125}},
+      {{"section-8", "Verse", 0.125, 0.5}, {"section-2", "Verse", 0.5, 1}}
+  };
+  SongConfigurationCapture capture(*loaded.transport, loaded.folder.path, capture_song_timing(imported));
+  imported.tempo_map.front().bpm = 200;
+  imported.sections.front().name = "Changed";
+  auto first = capture.capture();
+  const auto restored = restore_song_timing(first.timing);
+  require(restored && restored->tempo_map.front().bpm == 120 && restored->tempo_map.back().bpm == 90 &&
+              restored->tempo_map.front().interpolation_to_next == TempoInterpolation::linear &&
+              restored->time_signatures.back().numerator == 7 && restored->time_signatures.back().denominator == 8 &&
+              restored->sections.front().id == "section-8" && restored->sections.front().name == "Verse" &&
+              restored->sections.front().start_seconds == 0.125 && restored->sections.back().end_seconds == 1 &&
+              restored->locators.empty(), "Capture lost imported timing or kept raw locators");
+  loaded.transport->seek(0.25);
+  loaded.transport->play();
+  loaded.transport->set_track_volume(0, 0.375);
+  loaded.transport->pause();
+  SongConfigurationCapture continuing(*loaded.transport, first);
+  auto expected = first;
+  expected.tracks[0].volume = 0.375;
+  require(serialize_song_configuration(continuing.capture()) == serialize_song_configuration(expected),
+          "Continuing an imported configuration lost timing or live mixer edits");
+  first.timing.sections->front().name = "Edited copy";
+  require(capture.capture().timing.sections->front().name == "Verse",
+          "Changing a returned configuration changed the capture's stored timing");
+  auto invalid = expected.timing;
+  invalid.sections->back().id = invalid.sections->front().id;
+  rejects([&] { SongConfigurationCapture wrong(*loaded.transport, loaded.folder.path, invalid); });
+  require(loaded.transport->snapshot().status == TransportStatus::paused && loaded.output_count == 1,
+          "A failed timing capture changed playback or recreated its output");
+}
 }
 
 int main(int argc, char *argv[]) {
@@ -216,6 +300,8 @@ int main(int argc, char *argv[]) {
     else if (test == "identity") identity();
     else if (test == "failures") failures();
     else if (test == "restored_identity") restored_identity();
+    else if (test == "timing") timing();
+    else if (test == "artwork") artwork();
     else throw std::runtime_error("Unknown song capture test case");
   } catch (const std::exception &error) {
     std::cerr << error.what() << '\n';
