@@ -18,7 +18,7 @@ void require(bool condition, const char *message) {
 
 template <class Exception, class Action> void rejects(Action action) {
   try { action(); } catch (const Exception &) { return; }
-  throw std::runtime_error("Invalid activation was accepted");
+  throw std::runtime_error("Invalid set playback operation was accepted");
 }
 
 struct OutputCounts {
@@ -248,6 +248,96 @@ void resources() {
           "Set destruction retained playback resources or switching buffered extra songs");
 }
 
+void removal() {
+  Fixture fixture;
+  OutputCounts counts;
+  SongSet set(output_factory(counts));
+  const auto before = set.add(fixture.folder.path, fixture.song);
+  const auto active_id = set.add(fixture.folder.path, fixture.song);
+  const auto after = set.add(fixture.folder.path, fixture.song);
+  set.activate(active_id);
+  edit(*set.transport());
+  set.transport()->seek(0.5);
+  set.transport()->play();
+  auto *const active = set.transport();
+  const auto original = serialize_song_configuration(set.entry(active_id).configuration);
+  set.remove(before);
+  set.remove(after);
+  require(set.entries().size() == 1 && set.entries()[0].id == active_id &&
+              set.active_entry() == active_id && set.transport() == active &&
+              counts.live == 1 && counts.created == 1 && counts.destroyed == 0,
+          "Removing inactive entries interrupted or replaced active playback");
+  const auto state = active->snapshot();
+  require(state.status == TransportStatus::playing && state.position_seconds == 0.5 &&
+              serialize_song_configuration(set.entry(active_id).configuration) == original,
+          "Removing inactive entries changed playback state or stored settings");
+  matches(*active, edited(fixture.song));
+
+  const auto remaining = set.add(fixture.folder.path, fixture.song);
+  set.move(active_id, 1);
+  active->stop();
+  set.remove(active_id);
+  require(!set.active_entry() && !set.transport() && counts.live == 0 && counts.destroyed == 1 &&
+              set.entries().size() == 1 && set.entries()[0].id == remaining,
+          "Removing the stopped active song retained playback or selected another song");
+  set.activate(remaining);
+  matches(*set.transport(), fixture.song);
+  stopped(set, remaining);
+  set.transport()->stop();
+  set.remove(remaining);
+  require(set.entries().empty() && !set.active_entry() && !set.transport() && counts.live == 0,
+          "Removing the last active entry left resources or selection behind");
+  const auto replacement = set.add(fixture.folder.path, fixture.song);
+  require(replacement > remaining, "A removed active identity was reused");
+  set.activate(replacement);
+  stopped(set, replacement);
+}
+
+void removal_failures() {
+  Fixture fixture;
+  OutputCounts counts;
+  SongSet set(output_factory(counts));
+  const auto id = set.add(fixture.folder.path, fixture.song);
+  const auto other = set.add(fixture.folder.path, fixture.song);
+  set.activate(id);
+  edit(*set.transport());
+  auto *const active = set.transport();
+  const auto original = serialize_song_configuration(set.entry(id).configuration);
+  const auto unchanged = [&](TransportStatus status, double position) {
+    require(set.active_entry() == id && set.transport() == active && counts.live == 1 &&
+                counts.destroyed == 0 && set.entries().size() == 2 &&
+                set.entries()[0].id == id && set.entries()[1].id == other &&
+                serialize_song_configuration(set.entry(id).configuration) == original,
+            "Rejected removal changed the set or released playback");
+    const auto state = active->snapshot();
+    require(state.status == status && state.position_seconds == position,
+            "Rejected removal changed the playback state or position");
+    matches(*active, edited(fixture.song));
+  };
+  active->play();
+  rejects<std::logic_error>([&] { set.remove(id); });
+  unchanged(TransportStatus::playing, 0);
+  active->pause();
+  rejects<std::logic_error>([&] { set.remove(id); });
+  unchanged(TransportStatus::paused, 0);
+  active->seek(0.5);
+  rejects<std::logic_error>([&] { set.remove(id); });
+  unchanged(TransportStatus::paused, 0.5);
+  rejects<std::out_of_range>([&] { set.remove(0); });
+  unchanged(TransportStatus::paused, 0.5);
+  active->play();
+  const auto duration = active->snapshot().duration_seconds;
+  active->seek(duration);
+  rejects<std::logic_error>([&] { set.remove(id); });
+  unchanged(TransportStatus::ended, duration);
+  active->stop();
+  rejects<std::out_of_range>([&] { set.remove(other + 1); });
+  unchanged(TransportStatus::stopped, 0);
+  set.remove(id);
+  require(!set.active_entry() && !set.transport() && set.entries()[0].id == other,
+          "Stopping after a rejected removal did not allow removal");
+}
+
 } // namespace
 
 int main(int argc, char **argv) {
@@ -258,6 +348,8 @@ int main(int argc, char **argv) {
     else if (test == "switching") switching();
     else if (test == "failures") failures();
     else if (test == "resources") resources();
+    else if (test == "removal") removal();
+    else if (test == "removal_failures") removal_failures();
     else throw std::runtime_error("Unknown set playback test case");
     return 0;
   } catch (const std::exception &error) {

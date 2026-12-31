@@ -45,7 +45,19 @@ set.move(entry_id, 0); // Move this entry to the beginning.
 
 Positions start at zero. In a set of four songs, moving an entry to position `3` puts it last. The other songs keep their relative order, and moving an entry to its current position leaves the order unchanged. An unknown ID or a position outside the current order throws `std::out_of_range` without changing the set.
 
-Keep entry IDs when you need to refer to songs later. Views and references returned by `entries()` and `entry()` should be reacquired after adding or reordering entries, since storage can move and positions can change.
+Keep entry IDs when you need to refer to songs later. Views and references returned by `entries()` and `entry()` should be reacquired after adding, reordering, or removing entries, since storage can move and positions can change.
+
+## Removing an entry
+
+Call `remove(entry_id)` to take a song out of the set. The remaining songs keep their identities, settings, sources, and relative order. A removed identity is no longer valid and is not reused when you add another song.
+
+You can remove an inactive entry while another song plays. The active song keeps its playback position and mixer settings, even if removing an earlier entry changes its position in the list.
+
+To remove the active song, first stop it through `transport()->stop()`. Pausing it or reaching its end is not enough: `remove()` throws `std::logic_error` until its transport status is stopped. A rejected removal leaves the entry and playback alone.
+
+Removing the stopped active entry releases its playback resources and leaves no active song. The set does not select another entry for you. `active_entry()` becomes empty and `transport()` returns `nullptr`, even if other songs remain in the list. Any pointer you held to the removed song's transport must no longer be used.
+
+Removing an unknown or already removed ID throws `std::out_of_range` without changing the set. Removal changes only the in-memory set; it does not delete source files or saved configurations.
 
 ## Ownership
 

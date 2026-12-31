@@ -148,6 +148,34 @@ void failures() {
   require(second == first + 1, "A failed addition consumed an entry identity");
 }
 
+void removal() {
+  SongSet set;
+  rejects<std::out_of_range>([&] { set.remove(1); });
+  std::array<SetEntryId, 4> ids{};
+  for (auto &id : ids) id = set.add(configuration().stem_folder, configuration());
+  const auto original = serialize_song_configuration(set.entry(ids[2]).configuration);
+  set.remove(ids[1]);
+  require(order(set) == std::vector<SetEntryId>{ids[0], ids[2], ids[3]},
+          "Removing a middle entry changed the remaining order");
+  rejects<std::out_of_range>([&] { (void)set.entry(ids[1]); });
+  rejects<std::out_of_range>([&] { set.remove(ids[1]); });
+  rejects<std::out_of_range>([&] { set.activate(ids[1]); });
+  rejects<std::out_of_range>([&] { set.move(ids[1], 0); });
+  require(order(set) == std::vector<SetEntryId>{ids[0], ids[2], ids[3]},
+          "Using a removed identity changed the set");
+  set.remove(ids[0]);
+  set.remove(ids[3]);
+  require(order(set) == std::vector<SetEntryId>{ids[2]} &&
+              serialize_song_configuration(set.entry(ids[2]).configuration) == original &&
+              std::get<std::filesystem::path>(set.entry(ids[2]).source) == configuration().stem_folder,
+          "Removing boundary entries changed a remaining song");
+  set.remove(ids[2]);
+  require(set.entries().empty() && !set.active_entry() && !set.transport(),
+          "Removing all inactive entries left set state behind");
+  const auto added = set.add(configuration().stem_folder, configuration());
+  require(added > ids.back(), "Adding after removal reused an entry identity");
+}
+
 } // namespace
 
 int main(int argc, char **argv) {
@@ -157,6 +185,7 @@ int main(int argc, char **argv) {
     if (test == "entries") entries();
     else if (test == "ordering") ordering();
     else if (test == "failures") failures();
+    else if (test == "removal") removal();
     else throw std::runtime_error("Unknown set test case");
     return 0;
   } catch (const std::exception &error) {

@@ -34,6 +34,7 @@ public:
   [[nodiscard]] std::span<const SetEntry> entries() const noexcept;
   [[nodiscard]] const SetEntry &entry(SetEntryId id) const;
   void move(SetEntryId id, std::size_t position);
+  void remove(SetEntryId id);
   void activate(SetEntryId id);
   [[nodiscard]] std::optional<SetEntryId> active_entry() const noexcept;
   [[nodiscard]] Transport *transport() noexcept;

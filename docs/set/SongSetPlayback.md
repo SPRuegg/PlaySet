@@ -32,7 +32,9 @@ Retaining the outgoing mixer settings does not reread or fingerprint its source 
 
 The set owns one active transport. Inactive entries keep their configuration values without keeping their audio buffered. Preparing a switch temporarily holds the current and replacement playback resources together, allowing a failed switch to leave the current song alone. After success, the previous transport and its resources are released before `activate()` returns.
 
-The pointer returned by `transport()` is borrowed. Use it for playback and mixer commands, and get it again after a successful activation; do not delete it or keep using the old pointer. Adding or reordering entries does not replace the active transport. Likewise, `active_entry()` returns an entry identity, so moving a song in the order does not change which song is active.
+The pointer returned by `transport()` is borrowed. Use it for playback and mixer commands, and get it again after a successful activation; do not delete it or keep using the old pointer. Adding or reordering entries, or removing an inactive entry, does not replace the active transport. Likewise, `active_entry()` returns an entry identity, so moving a song in the order does not change which song is active.
+
+You can [remove the active entry](SongSet.md#removing-an-entry) after stopping its transport. Removal releases that transport and leaves no active song. Get the transport pointer again after activating another entry.
 
 Activation prepares files and waits for buffering, so call it outside the audio callback and away from the interface's main thread when keeping an interface responsive. All operations on a set and its transport belong to the same control thread.
 

@@ -45,6 +45,19 @@ void SongSet::activate(SetEntryId id) {
   active_id_ = id;
 }
 
+void SongSet::remove(SetEntryId id) {
+  const auto found = std::find_if(entries_.begin(), entries_.end(),
+                                 [id](const auto &entry) { return entry.id == id; });
+  if (found == entries_.end()) throw std::out_of_range("The set entry does not exist.");
+  if (active_id_ == id) {
+    if (transport_->snapshot().status != TransportStatus::stopped)
+      throw std::logic_error("Stop the active song before removing it from the set.");
+    transport_.reset();
+    active_id_.reset();
+  }
+  entries_.erase(found);
+}
+
 std::optional<SetEntryId> SongSet::active_entry() const noexcept { return active_id_; }
 Transport *SongSet::transport() noexcept { return transport_.get(); }
 const Transport *SongSet::transport() const noexcept { return transport_.get(); }
