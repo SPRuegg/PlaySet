@@ -14,8 +14,10 @@
 
 namespace playset {
 
-inline constexpr std::uint32_t song_schema_version = 3;
+inline constexpr std::uint32_t song_schema_version = 4;
 inline constexpr std::size_t maximum_song_configuration_bytes = 2 * 1024 * 1024;
+inline constexpr std::size_t maximum_song_name_bytes = 1024;
+inline constexpr std::size_t maximum_song_key_bytes = 64;
 
 struct SongTrackConfiguration {
   std::string id;
@@ -49,6 +51,8 @@ struct SongConfiguration {
   SongMasterConfiguration master;
   SongConfigurationTiming timing;
   std::optional<SongArtwork> artwork;
+  std::optional<std::string> name;
+  std::optional<std::string> key;
 };
 
 // Validates and returns JSON without accessing source audio or writing a file.
