@@ -16,49 +16,70 @@ struct SongTile: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Button(action: activate) { cover }
-                .buttonStyle(.plain)
-                .contentShape(RoundedRectangle(cornerRadius: Self.cornerRadius))
-                .focused(focus, equals: entry.id)
-                .focusEffectDisabled()
-                .onHover {
-                    isHovered = $0
-                    onHoverStateChange($0)
-                }
-                .help(([entry.name] + metadataLabels + [entry.source.path,
-                    "Hold and drag to reorder. Option–Left/Right moves one position."]).joined(separator: "\n"))
-                .accessibilityLabel(entry.name)
-                .accessibilityValue(([isActive ? "Active song" : nil].compactMap { $0 } + metadataLabels)
-                    .joined(separator: ", "))
-                .accessibilityAddTraits(isActive ? .isSelected : [])
-                .accessibilityIdentifier("set-entry-\(entry.id)")
-                .accessibilityActions {
-                    if let moveLeft { Button("Move Left", action: moveLeft) }
-                    if let moveRight { Button("Move Right", action: moveRight) }
-                }
-                .onKeyPress(keys: [.leftArrow, .rightArrow], phases: .down) { press in
-                    guard isEnabled, press.modifiers.contains(.option) else { return .ignored }
-                    if press.key == .leftArrow { moveLeft?() }
-                    else { moveRight?() }
-                    return .handled
-                }
-            VStack(alignment: .leading, spacing: 2) {
-                Text(entry.name)
-                    .font(.system(size: 14, weight: .medium))
-                    .foregroundStyle(Color(white: 223 / 255))
-                    .lineLimit(1)
-                    .truncationMode(.tail)
-                    .frame(height: 20, alignment: .leading)
-                metadata
-            }
-            .help(entry.name)
-            .accessibilityHidden(true)
+            coverButton
+            details
         }
         .frame(width: Self.coverSize, alignment: .leading)
         .onDisappear { onHoverStateChange(false) }
         .onChange(of: entry.artwork, initial: true) { _, data in
             artwork = data.flatMap { NSImage(data: $0) }
         }
+    }
+
+    private var coverButton: some View {
+        interactiveCover
+            .help(helpText)
+            .accessibilityLabel(entry.name)
+            .accessibilityValue(accessibilitySummary)
+            .accessibilityAddTraits(isActive ? .isSelected : [])
+            .accessibilityIdentifier("set-entry-\(entry.id)")
+            .accessibilityActions {
+                if let moveLeft { Button("Move Left", action: moveLeft) }
+                if let moveRight { Button("Move Right", action: moveRight) }
+            }
+    }
+
+    private var interactiveCover: some View {
+        Button(action: activate) { cover }
+            .buttonStyle(.plain)
+            .contentShape(RoundedRectangle(cornerRadius: Self.cornerRadius))
+            .focused(focus, equals: entry.id)
+            .focusEffectDisabled()
+            .onHover {
+                isHovered = $0
+                onHoverStateChange($0)
+            }
+            .onKeyPress(keys: [.leftArrow, .rightArrow], phases: .down) { press in
+                guard isEnabled, press.modifiers.contains(.option) else { return .ignored }
+                if press.key == .leftArrow { moveLeft?() }
+                else { moveRight?() }
+                return .handled
+            }
+    }
+
+    private var details: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(entry.name)
+                .font(.system(size: 14, weight: .medium))
+                .foregroundStyle(Color(white: 223 / 255))
+                .lineLimit(1)
+                .truncationMode(.tail)
+                .frame(height: 20, alignment: .leading)
+            metadata
+        }
+        .help(entry.name)
+        .accessibilityHidden(true)
+    }
+
+    private var helpText: String {
+        let instructions = "Hold and drag to reorder. Option–Left/Right moves one position."
+        let labels = [entry.name] + metadataLabels + [entry.source.path, instructions]
+        return labels.joined(separator: "\n")
+    }
+
+    private var accessibilitySummary: String {
+        let status: [String] = isActive ? ["Active song"] : []
+        return (status + metadataLabels).joined(separator: ", ")
     }
 
     private var cover: some View {
