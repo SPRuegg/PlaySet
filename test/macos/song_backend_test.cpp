@@ -32,6 +32,7 @@ void require(bool condition, const char *message) {
 
 struct Snapshot {
   PSLoadStatus status;
+  uint64_t entry_id = 0;
   std::string source, error;
   std::optional<std::string> name, key;
   std::vector<std::string> names, candidates, warnings;
@@ -50,6 +51,7 @@ struct Snapshot {
     for (size_t i = 0; i < result.warning_count; ++i) warnings.emplace_back(result.warnings[i]);
     if (!result.song) return;
     const auto &song = *result.song;
+    entry_id = song.entry_id;
     source = song.source;
     if (song.name) name = song.name;
     if (song.key) key = song.key;
@@ -1052,8 +1054,9 @@ void relink_failures() {
       "Failure left request admission blocked");
 }
 
-void write_set(const fs::path &file) {
-  std::ofstream(file) <<
+void write_set(const fs::path &file, bool invalid_locator = false) {
+  std::ofstream output(file);
+  output <<
       "<Ableton><LiveSet><Tracks><AudioTrack><DeviceChain><MainSequencer><Sample>"
       "<ArrangerAutomation><Events><AudioClip><CurrentStart Value=\"0\"/>"
       "<CurrentEnd Value=\"1\"/><IsWarped Value=\"false\"/>"
@@ -1064,7 +1067,10 @@ void write_set(const fs::path &file) {
       "</AudioClip></Events></ArrangerAutomation></Sample></MainSequencer></DeviceChain>"
       "</AudioTrack></Tracks><MasterTrack><MasterChain><Mixer>"
       "<Tempo><Manual Value=\"120\"/></Tempo><TimeSignature><Manual Value=\"201\"/>"
-      "</TimeSignature></Mixer></MasterChain></MasterTrack></LiveSet></Ableton>";
+      "</TimeSignature></Mixer></MasterChain></MasterTrack>";
+  if (invalid_locator)
+    output << "<Locators><Locators><Locator><Time Value=\"invalid\"/></Locator></Locators></Locators>";
+  output << "</LiveSet></Ableton>";
 }
 
 void projects() {
@@ -1096,9 +1102,263 @@ void projects() {
       "Invalid optional artwork prevented importing");
 }
 
+struct EntrySummary {
+  uint64_t id;
+  std::string source;
+  std::optional<std::string> name, key;
+  std::optional<double> tempo;
+  std::vector<uint8_t> artwork;
+};
+
+struct SetSnapshot {
+  bool success;
+  std::string error;
+  std::vector<EntrySummary> entries;
+  uint64_t active;
+  std::optional<Snapshot> song;
+  PSPlaybackState playback;
+  std::thread::id thread;
+
+  explicit SetSnapshot(const PSSetResult &result)
+      : success(result.success), error(result.error ? result.error : ""), active(result.active_entry_id),
+        playback(result.playback), thread(std::this_thread::get_id()) {
+    for (size_t i = 0; i < result.entry_count; ++i) {
+      const auto &entry = result.entries[i];
+      EntrySummary value{entry.id, entry.source, {}, {}, {}, {}};
+      if (entry.name) value.name = entry.name;
+      if (entry.key) value.key = entry.key;
+      if (entry.has_initial_tempo) value.tempo = entry.initial_tempo;
+      if (entry.artwork_size) value.artwork.assign(entry.artwork_png, entry.artwork_png + entry.artwork_size);
+      entries.push_back(std::move(value));
+    }
+    if (result.song) {
+      PSLoadResult loaded{};
+      loaded.status = PSLoadStatusLoaded;
+      loaded.song = result.song;
+      song.emplace(loaded);
+    }
+  }
+};
+
+struct SetCompletion {
+  std::promise<SetSnapshot> promise;
+  static void receive(void *context, const PSSetResult *result) {
+    std::unique_ptr<SetCompletion> completion(static_cast<SetCompletion *>(context));
+    try { completion->promise.set_value(SetSnapshot(*result)); }
+    catch (...) { completion->promise.set_exception(std::current_exception()); }
+  }
+};
+
+SetSnapshot set_request(PSBackend *backend, PSSetCommand command = PSSetCommandInspect,
+                        uint64_t id = 0, size_t position = 0) {
+  auto completion = std::make_unique<SetCompletion>();
+  auto future = completion->promise.get_future();
+  require(ps_backend_set_request(backend, command, id, position, SetCompletion::receive, completion.get()),
+          "Set request was not accepted");
+  completion.release();
+  require(future.wait_for(10s) == std::future_status::ready, "Set request did not finish");
+  return future.get();
+}
+
+void set_entries() {
+  auto session = backend();
+  const auto empty = set_request(session.get());
+  require(empty.success && empty.entries.empty() && !empty.active && !empty.song && !empty.playback.has_song,
+          "An empty native set invented entries or an active song");
+  TempFolder first_folder, second_folder;
+  for (const auto &folder : {first_folder.path, second_folder.path})
+    write_pcm_wav(folder / "Stem.wav", 8000, 1, 16, 80000);
+  const auto first = open(session.get(), {second_folder.path / "Stem.wav", first_folder.path / "Stem.wav"});
+  require(first.status == PSLoadStatusLoaded && first.entry_id, "An audio selection has no entry identity");
+  const auto selected = set_request(session.get());
+  require(selected.success && selected.entries.size() == 1 && selected.active == first.entry_id &&
+              selected.song && selected.song->names.size() == 2 && !selected.entries[0].name &&
+              !selected.entries[0].key && !selected.entries[0].tempo && selected.entries[0].artwork.empty(),
+          "Selected sources lost tracks or invented optional metadata");
+  Transport original(prepare_stems(first_folder.path));
+  SongConfigurationCapture capture(original, first_folder.path);
+  auto configuration = capture.capture();
+  configuration.name = "  Song Ω  ";
+  configuration.key = "D♭ major";
+  configuration.timing.tempo_map = {{0, 120, TempoInterpolation::linear}, {8, 90}};
+  configuration.timing.time_signatures = {{0, 4, 4}};
+  configuration.timing.sections = {{"verse-1", "Verse", 0, 10}};
+  configuration.artwork = make_song_artwork(first_folder.path / "Album.png", 32, 16);
+  const auto file = first_folder.path / "Song.plsong";
+  save_song_configuration(file, configuration);
+  const auto saved = open(session.get(), {file});
+  const auto repeated = open(session.get(), {file});
+  const auto entries = set_request(session.get());
+  require(saved.status == PSLoadStatusLoaded && repeated.status == PSLoadStatusLoaded &&
+              first.entry_id != saved.entry_id && saved.entry_id != repeated.entry_id && entries.success &&
+              entries.entries.size() == 3 && entries.entries[0].id == first.entry_id &&
+              entries.entries[1].id == saved.entry_id && entries.entries[2].id == repeated.entry_id &&
+              entries.active == repeated.entry_id && entries.song->entry_id == repeated.entry_id &&
+              entries.entries[1].name == configuration.name && entries.entries[1].key == configuration.key &&
+              entries.entries[1].tempo == 120 && entries.entries[1].artwork == configuration.artwork->png &&
+              entries.song->tempos == 2 && entries.song->meters == 1 && entries.song->sections == 1 &&
+              entries.thread == first.thread && entries.thread != std::this_thread::get_id(),
+          "The native set lost order, distinct identities, metadata, or worker ownership");
+  write_pcm_wav(first_folder.path / "Extra.wav", 8000, 1, 16, 8000);
+  require(open(session.get(), {file}).status == PSLoadStatusRelinkRequired &&
+              set_request(session.get()).entries.size() == 3,
+          "Opening a saved song stopped enforcing complete-folder verification");
+  fs::remove(first_folder.path / "Extra.wav");
+  fs::remove(first_folder.path / "Album.png");
+  fs::remove(file);
+  require(set_request(session.get(), PSSetCommandActivate, saved.entry_id).success &&
+              set_request(session.get()).entries[1].artwork == configuration.artwork->png,
+          "Activation reread a saved document or depended on the original artwork file");
+}
+
+void set_sources() {
+  auto session = backend();
+  TempFolder project, replacement;
+  write_pcm_wav(project.path / "Bass.wav", 8000, 1, 16, 8000);
+  const auto live_set = project.path / "First.als";
+  write_set(live_set);
+  write_artwork(project.path / "Album.png", 32, 16);
+  const auto imported = open(session.get(), {project.path});
+  require(imported.status == PSLoadStatusLoaded, "Could not import project into a set");
+  write_set(project.path / "Second.als");
+  require(open(session.get(), {project.path}).status == PSLoadStatusSelectionRequired &&
+              set_request(session.get()).entries.size() == 1,
+          "A project selection request left an orphan set entry");
+  std::ofstream(project.path / "Album.png") << "invalid";
+  write_set(live_set, true);
+  const auto warning = open(session.get(), {project.path}, &live_set);
+  require(warning.status == PSLoadStatusLoaded && !warning.warnings.empty() &&
+              inspect(session.get()).warnings == warning.warnings,
+          "Opening or inspecting an imported entry lost its warnings");
+  const auto direct = open(session.get(), {live_set});
+  require(direct.status == PSLoadStatusLoaded, "Could not import a direct Live Set into a set");
+  const auto state = set_request(session.get());
+  require(state.entries.size() == 3 && state.entries[0].tempo == 120 &&
+              state.entries[0].artwork == imported.artwork && state.entries[1].artwork.empty() &&
+              state.entries[2].artwork.empty(), "Imported entries inherited artwork or lost initial tempo");
+  const auto selected = set_request(session.get(), PSSetCommandActivate, imported.entry_id);
+  require(selected.success && selected.song->tempos == 1 && selected.song->meters == 1 &&
+              selected.song->artwork == imported.artwork,
+          "Switching back to an imported entry lost its timing or owned artwork");
+  require(set_request(session.get(), PSSetCommandActivate, warning.entry_id).success &&
+              inspect(session.get()).warnings == warning.warnings,
+          "Switching back to an imported entry lost its warnings");
+  Transport original(prepare_stems(project.path));
+  SongConfigurationCapture capture(original, project.path);
+  const auto file = replacement.path / "Saved.plsong";
+  save_song_configuration(file, capture.capture());
+  fs::copy_file(project.path / "Bass.wav", replacement.path / "Renamed.wav");
+  fs::remove(project.path / "Bass.wav");
+  const auto restored = relink(session.get(), file, replacement.path);
+  const auto entries = set_request(session.get());
+  require(restored.status == PSLoadStatusLoaded && restored.entry_id != imported.entry_id &&
+              entries.entries.size() == 4 && entries.active == restored.entry_id &&
+              entries.entries.back().source == fs::canonical(file).string() &&
+              entries.song->names[0] == "Renamed" && entries.song->stopped,
+          "Relinking did not append an independent entry with its replacement sources");
+}
+
+void set_switching() {
+  auto session = backend();
+  TempFolder folder;
+  write_pcm_wav(folder.path / "Bass.wav", 8000, 1, 16, 80000);
+  const auto first = open(session.get(), {folder.path});
+  require(volume(session.get(), 0.25, 0).success && volume(session.get(), 0.375).success &&
+              mixer(session.get(), PSTrackMixerCommandMute, 0, true).success &&
+              mixer(session.get(), PSTrackMixerCommandSolo, 0, true).success && master_mute(session.get(), true).success,
+          "Could not edit first entry");
+  const auto second = open(session.get(), {folder.path});
+  require(second.volumes[0] == 1 && !second.muted[0] && !second.solo[0] && second.master_volume == 1 && !second.master_muted,
+          "Repeated songs shared mixer settings");
+  require(volume(session.get(), 0.5, 0).success && volume(session.get(), 0.75).success,
+          "Could not edit second entry");
+  const auto third = open(session.get(), {folder.path});
+  const auto restored = set_request(session.get(), PSSetCommandActivate, first.entry_id);
+  require(restored.success && restored.active == first.entry_id && restored.song && restored.song->stopped &&
+              restored.song->volumes[0] == 0.25 && restored.song->muted[0] && restored.song->solo[0] &&
+              restored.song->master_volume == 0.375 && restored.song->master_muted,
+          "Activation did not restore the selected occurrence's mixer settings stopped at zero");
+  require(playback(session.get(), PSPlaybackCommandPlay).success, "Could not play set entry");
+  advance_native_output(8000);
+  const auto moved = set_request(session.get(), PSSetCommandMove, first.entry_id, 2);
+  require(moved.success && moved.entries[0].id == second.entry_id && moved.entries[1].id == third.entry_id &&
+              moved.entries[2].id == first.entry_id && moved.active == first.entry_id &&
+              moved.playback.status == PSPlaybackStatusPlaying && moved.playback.position_seconds == 1,
+          "Moving the active entry changed playback or returned the wrong final order");
+  const auto reselected = set_request(session.get(), PSSetCommandActivate, first.entry_id);
+  require(reselected.success && reselected.playback.status == PSPlaybackStatusPlaying &&
+              reselected.playback.position_seconds == 1, "Reselecting the active entry restarted playback");
+  const auto removed = set_request(session.get(), PSSetCommandRemove, third.entry_id);
+  require(removed.success && removed.entries.size() == 2 && removed.active == first.entry_id &&
+              removed.playback.status == PSPlaybackStatusPlaying && removed.playback.position_seconds == 1,
+          "Removing an inactive entry interrupted playback");
+  require(!set_request(session.get(), PSSetCommandRemove, first.entry_id).success,
+          "Playing active entry could be removed");
+  require(playback(session.get(), PSPlaybackCommandPause).success &&
+              !set_request(session.get(), PSSetCommandRemove, first.entry_id).success,
+          "Paused active entry could be removed");
+  require(playback(session.get(), PSPlaybackCommandStop).success, "Could not stop active entry");
+  const auto cleared = set_request(session.get(), PSSetCommandRemove, first.entry_id);
+  require(cleared.success && cleared.entries.size() == 1 && cleared.entries[0].id == second.entry_id &&
+              !cleared.active && !cleared.song && !cleared.playback.has_song &&
+              inspect(session.get()).status == PSLoadStatusEmpty,
+          "Removing the stopped active entry selected a replacement or kept playback");
+  const auto last = set_request(session.get(), PSSetCommandActivate, second.entry_id);
+  require(last.success && last.song->volumes[0] == 0.5 && last.song->master_volume == 0.75 && !last.song->master_muted,
+          "Another occurrence lost its independent settings");
+  fs::remove(folder.path / "Bass.wav");
+  require(set_request(session.get(), PSSetCommandActivate, second.entry_id).success,
+          "Reselecting active audio reopened missing source files");
+}
+
+void set_failures() {
+  auto session = backend();
+  TempFolder first_folder, second_folder;
+  for (const auto &folder : {first_folder.path, second_folder.path})
+    write_pcm_wav(folder / "Bass.wav", 8000, 1, 16, 80000);
+  const auto first = open(session.get(), {first_folder.path});
+  const auto second = open(session.get(), {second_folder.path});
+  require(volume(session.get(), 0.25, 0).success && playback(session.get(), PSPlaybackCommandPlay).success,
+          "Could not edit active entry");
+  advance_native_output(8000);
+  const auto unchanged = [&] {
+    const auto state = set_request(session.get());
+    require(state.success && state.active == second.entry_id && state.entries.size() == 2 &&
+                state.entries[0].id == first.entry_id && state.entries[1].id == second.entry_id &&
+                state.song->volumes[0] == 0.25 && state.playback.status == PSPlaybackStatusPlaying &&
+                state.playback.position_seconds == 1,
+            "A failed set operation changed entries, active settings, position, or playback");
+  };
+  for (const auto command : {PSSetCommandActivate, PSSetCommandMove, PSSetCommandRemove}) {
+    require(!set_request(session.get(), command, 0).success, "An unknown entry ID was accepted");
+    unchanged();
+  }
+  require(!set_request(session.get(), PSSetCommandMove, first.entry_id, 2).success,
+          "An invalid destination position was accepted");
+  unchanged();
+  fail_next_native_output();
+  require(!set_request(session.get(), PSSetCommandActivate, first.entry_id).success,
+          "Activation ignored an output failure");
+  unchanged();
+  fail_next_native_output();
+  require(open(session.get(), {first_folder.path}).status == PSLoadStatusFailed,
+          "Opening ignored an output failure");
+  unchanged();
+  fs::remove(first_folder.path / "Bass.wav");
+  require(!set_request(session.get(), PSSetCommandActivate, first.entry_id).success,
+          "An unavailable entry activated successfully");
+  unchanged();
+  const auto next = open(session.get(), {second_folder.path});
+  require(next.status == PSLoadStatusLoaded && next.entry_id == second.entry_id + 1,
+          "A failed open left an orphan entry or consumed an entry identity");
+}
+
 void admission() {
   auto session = backend();
   Completion unused;
+  require(!ps_backend_set_request(nullptr, PSSetCommandInspect, 0, 0, SetCompletion::receive, nullptr) &&
+              !ps_backend_set_request(session.get(), PSSetCommandInspect, 0, 0, nullptr, nullptr),
+          "Invalid set API arguments were accepted");
   require(!ps_backend_playback(nullptr, PSPlaybackCommandInspect, PlaybackCompletion::receive, nullptr) &&
       !ps_backend_playback(session.get(), PSPlaybackCommandInspect, nullptr, nullptr),
       "Invalid playback API request was accepted");
@@ -1152,8 +1412,11 @@ void admission() {
   const auto ignore_master_mute = [](void *, const PSMasterMuteResult *) {};
   const bool master_mute_overlap = ps_backend_set_master_muted(session.get(), true, ignore_master_mute, nullptr);
   const auto ignore_signal = [](void *, const PSSignalResult *) {};
+  const auto ignore_set = [](void *, const PSSetResult *) {};
+  const bool set_overlap = ps_backend_set_request(session.get(), PSSetCommandInspect, 0, 0, ignore_set, nullptr);
   const bool signal_overlap = ps_backend_signal_levels(session.get(), ignore_signal, nullptr);
   release.set_value();
+  require(!set_overlap, "Set request overlapped a queued loading request");
   require(!relink_overlap, "Relinking overlapped a queued loading request");
   require(!signal_overlap, "Signals overlapped a queued loading request");
   require(!master_mute_overlap, "Master mute overlapped a queued loading request");
@@ -1179,6 +1442,10 @@ int main(int argc, char **argv) {
     else if (name == "relinking") relinking();
     else if (name == "relink_failures") relink_failures();
     else if (name == "projects") projects();
+    else if (name == "set_entries") set_entries();
+    else if (name == "set_sources") set_sources();
+    else if (name == "set_switching") set_switching();
+    else if (name == "set_failures") set_failures();
     else if (name == "admission") admission();
     else if (name == "playback") playback_controls();
     else if (name == "volumes") volumes();

@@ -14,8 +14,9 @@ struct ContentView: View {
             )
 
             VStack(spacing: 0) {
-                WorkspaceStyle.setBackground
+                SetSection(workspace: workspace)
                     .frame(height: WorkspaceStyle.setHeight)
+                    .background(WorkspaceStyle.setBackground)
                     .accessibilityIdentifier("set-section")
 
                 WorkspaceStyle.setDivider

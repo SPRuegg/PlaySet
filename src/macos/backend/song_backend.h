@@ -45,6 +45,7 @@ typedef struct PSSongInfo {
   // Supplied song metadata; null when absent. Copy text during the callback.
   const char *name;
   const char *key;
+  uint64_t entry_id;
 } PSSongInfo;
 
 typedef struct PSLoadResult {
@@ -83,6 +84,36 @@ typedef struct PSPlaybackResult {
   PSPlaybackState state;
   const char *error;
 } PSPlaybackResult;
+
+typedef struct PSSetEntryInfo {
+  uint64_t id;
+  const char *source;
+  const char *name;
+  const char *key;
+  bool has_initial_tempo;
+  double initial_tempo;
+  const uint8_t *artwork_png;
+  size_t artwork_size;
+  uint32_t artwork_width;
+  uint32_t artwork_height;
+} PSSetEntryInfo;
+
+typedef enum PSSetCommand {
+  PSSetCommandInspect,
+  PSSetCommandActivate,
+  PSSetCommandMove,
+  PSSetCommandRemove
+} PSSetCommand;
+
+typedef struct PSSetResult {
+  bool success;
+  const PSSetEntryInfo *entries;
+  size_t entry_count;
+  uint64_t active_entry_id; // Zero when no entry is active.
+  const PSSongInfo *song;
+  PSPlaybackState playback;
+  const char *error;
+} PSSetResult;
 
 typedef struct PSVolumeResult {
   bool success;
@@ -146,6 +177,7 @@ typedef struct PSSignalResult {
 // dispatch UI work to the main thread and never destroy the backend here.
 // Callbacks must not throw. Keep context alive until the callback returns.
 typedef void (*PSLoadCompletion)(void *context, const PSLoadResult *result);
+typedef void (*PSSetCompletion)(void *context, const PSSetResult *result);
 typedef void (*PSPlaybackCompletion)(void *context, const PSPlaybackResult *result);
 typedef void (*PSVolumeCompletion)(void *context, const PSVolumeResult *result);
 typedef void (*PSTrackMixerCompletion)(void *context, const PSTrackMixerResult *result);
@@ -162,6 +194,13 @@ void ps_backend_destroy(PSBackend *backend);
 bool ps_backend_open(PSBackend *backend, const char *const *paths, size_t count,
                      const char *selected_set, PSLoadCompletion completion, void *context);
 bool ps_backend_inspect(PSBackend *backend, PSLoadCompletion completion, void *context);
+
+// Open and Relink append and activate independent entries. Set requests return
+// the resulting order and active song. Move uses a zero-based final position.
+// An active entry must be stopped before removal. Selecting it again is a no-op.
+// Uses the same admission, worker, and callback lifetime rules as Open.
+bool ps_backend_set_request(PSBackend *backend, PSSetCommand command, uint64_t entry_id,
+                            size_t position, PSSetCompletion completion, void *context);
 
 // Verifies a saved song against a replacement folder and adopts it stopped at zero.
 // Keeps updated locations in memory without writing the saved file. Failures keep

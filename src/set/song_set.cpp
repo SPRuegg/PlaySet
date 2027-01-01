@@ -13,7 +13,12 @@ void validate_path(const std::filesystem::path &path) {
     throw std::invalid_argument("A set entry source requires an absolute path without null characters.");
 }
 
-void validate_source(const SetEntrySource &source) {
+static_assert(std::is_nothrow_move_constructible_v<SetEntry> &&
+              std::is_nothrow_move_assignable_v<SetEntry>);
+
+} // namespace
+
+void SongSet::validate_source(const SetEntrySource &source) {
   if (const auto *path = std::get_if<std::filesystem::path>(&source)) {
     validate_path(*path);
   } else {
@@ -24,20 +29,19 @@ void validate_source(const SetEntrySource &source) {
   }
 }
 
-static_assert(std::is_nothrow_move_constructible_v<SetEntry> &&
-              std::is_nothrow_move_assignable_v<SetEntry>);
-
-} // namespace
-
 SongSet::SongSet(Transport::OutputFactory output, VolumeSmoothing smoothing)
     : output_(std::move(output)), smoothing_(smoothing) {
   if (!output_) throw std::invalid_argument("A song set requires a playback output factory.");
 }
 
 SetEntryId SongSet::add(SetEntrySource source, SongConfiguration configuration) {
-  if (next_id_ == 0) throw std::overflow_error("Set entry identities have been exhausted.");
   validate_source(source);
   (void)serialize_song_configuration(configuration);
+  return append(std::move(source), std::move(configuration));
+}
+
+SetEntryId SongSet::append(SetEntrySource source, SetEntryConfiguration configuration) {
+  if (next_id_ == 0) throw std::overflow_error("Set entry identities have been exhausted.");
   const auto id = next_id_;
   entries_.push_back({id, std::move(source), std::move(configuration)});
   ++next_id_;
