@@ -18,6 +18,15 @@ struct SetEntrySummary: Identifiable, Sendable {
         initialTempo = entry.has_initial_tempo ? entry.initial_tempo : nil
         artwork = entry.artwork_png.map { Data(bytes: $0, count: entry.artwork_size) }
     }
+
+    init(loadedSong: LoadedSong) {
+        id = loadedSong.entryID
+        source = loadedSong.source
+        configuredName = loadedSong.configuredName
+        key = loadedSong.key
+        initialTempo = nil
+        artwork = loadedSong.artwork
+    }
 }
 
 struct SetSnapshot: Sendable {
