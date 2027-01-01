@@ -112,6 +112,8 @@ set(PLAYSET_MACOS_SOURCES
   "${CMAKE_CURRENT_SOURCE_DIR}/SongOpeningView.swift"
   "${CMAKE_CURRENT_SOURCE_DIR}/set/SetSection.swift"
   "${CMAKE_CURRENT_SOURCE_DIR}/set/SongTile.swift"
+  "${CMAKE_CURRENT_SOURCE_DIR}/set/SongReorder.swift"
+  "${CMAKE_CURRENT_SOURCE_DIR}/set/SetPointerPress.swift"
   "${CMAKE_CURRENT_SOURCE_DIR}/set/AddSongTile.swift"
   "${CMAKE_CURRENT_SOURCE_DIR}/mixer/MixerSection.swift"
   "${CMAKE_CURRENT_SOURCE_DIR}/mixer/TrackMixerButtons.swift"

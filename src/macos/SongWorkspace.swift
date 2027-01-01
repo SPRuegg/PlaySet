@@ -37,6 +37,7 @@ final class SongWorkspace {
     @ObservationIgnored private var pendingTargets: [VolumeTarget] = []
     @ObservationIgnored private var volumeWriter: Task<Void, Never>?
     private(set) var isLoading = false
+    private(set) var isReorderingSet = false
     private(set) var loadingMessage = "Opening song…"
     private var isPicking = false
     private var isControlling = false
@@ -52,7 +53,7 @@ final class SongWorkspace {
     var activeEntryID: UInt64? { song?.entryID }
 
     var canOpen: Bool {
-        !isLoading && !isPicking && !isControlling && selection == nil && alert == nil
+        !isLoading && !isReorderingSet && !isPicking && !isControlling && selection == nil && alert == nil
     }
 
     var canAdjustVolumes: Bool { song != nil && !isLoading }
@@ -361,6 +362,27 @@ final class SongWorkspace {
                 self.alert = SongOpenAlert(title: "Couldn’t Switch Song", message: message)
             }
             self.monitorPlayback()
+        }
+    }
+
+    @discardableResult
+    func moveEntry(_ id: UInt64, to position: Int) async -> Bool {
+        guard canOpen, let backend else { return false }
+        guard let current = entries.firstIndex(where: { $0.id == id }), entries.indices.contains(position) else {
+            alert = SongOpenAlert(title: "Couldn’t Reorder Songs",
+                                  message: "That song or position is no longer available.")
+            return false
+        }
+        guard current != position else { return true }
+        isReorderingSet = true
+        defer { isReorderingSet = false }
+        switch await backend.moveEntry(id, to: position) {
+        case let .updated(snapshot):
+            displaySet(snapshot)
+            return true
+        case let .failed(message):
+            alert = SongOpenAlert(title: "Couldn’t Reorder Songs", message: message)
+            return false
         }
     }
 

@@ -1,34 +1,47 @@
 import SwiftUI
 
 struct SongTile: View {
-    private static let coverSize: CGFloat = 184
+    static let coverSize: CGFloat = 184
     private static let cornerRadius: CGFloat = 10
     let entry: SetEntrySummary
     let isActive: Bool
+    let focus: FocusState<UInt64?>.Binding
+    let moveLeft: (() -> Void)?
+    let moveRight: (() -> Void)?
     let onHoverStateChange: (Bool) -> Void
     let activate: () -> Void
     @Environment(\.isEnabled) private var isEnabled
     @State private var artwork: NSImage?
     @State private var isHovered = false
-    @FocusState private var isFocused: Bool
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             Button(action: activate) { cover }
                 .buttonStyle(.plain)
                 .contentShape(RoundedRectangle(cornerRadius: Self.cornerRadius))
-                .focused($isFocused)
+                .focused(focus, equals: entry.id)
                 .focusEffectDisabled()
                 .onHover {
                     isHovered = $0
                     onHoverStateChange($0)
                 }
-                .help(([entry.name] + metadataLabels + [entry.source.path]).joined(separator: "\n"))
+                .help(([entry.name] + metadataLabels + [entry.source.path,
+                    "Hold and drag to reorder. Option–Left/Right moves one position."]).joined(separator: "\n"))
                 .accessibilityLabel(entry.name)
                 .accessibilityValue(([isActive ? "Active song" : nil].compactMap { $0 } + metadataLabels)
                     .joined(separator: ", "))
                 .accessibilityAddTraits(isActive ? .isSelected : [])
                 .accessibilityIdentifier("set-entry-\(entry.id)")
+                .accessibilityActions {
+                    if let moveLeft { Button("Move Left", action: moveLeft) }
+                    if let moveRight { Button("Move Right", action: moveRight) }
+                }
+                .onKeyPress(keys: [.leftArrow, .rightArrow], phases: .down) { press in
+                    guard isEnabled, press.modifiers.contains(.option) else { return .ignored }
+                    if press.key == .leftArrow { moveLeft?() }
+                    else { moveRight?() }
+                    return .handled
+                }
             VStack(alignment: .leading, spacing: 2) {
                 Text(entry.name)
                     .font(.system(size: 14, weight: .medium))
@@ -87,7 +100,7 @@ struct SongTile: View {
     private var metadataLabels: [String] { [entry.key, tempoLabel].compactMap { $0 } }
 
     private var borderColor: Color {
-        if isFocused { return Color(white: 223 / 255) }
+        if focus.wrappedValue == entry.id { return Color(white: 223 / 255) }
         if isActive { return Color(white: 169 / 255) }
         return Color(white: isEnabled && isHovered ? 147 / 255 : 68 / 255)
     }

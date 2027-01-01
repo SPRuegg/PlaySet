@@ -17,7 +17,7 @@ struct AddSongTile: View {
                     .font(.system(size: 15))
                     .foregroundStyle(Color(white: 170 / 255))
             }
-            .frame(width: 184, height: 184)
+            .frame(width: SongTile.coverSize, height: SongTile.coverSize)
             .background {
                 RoundedRectangle(cornerRadius: 10)
                     .fill(Color(white: isEnabled && isHovered ? 23 / 255 : 27 / 255))
