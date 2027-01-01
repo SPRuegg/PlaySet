@@ -199,11 +199,12 @@ private func copiedSectionsAndWaveform() throws {
         result.buckets = buckets.baseAddress
         result.bucket_count = buckets.count
         result.peak = 1.5
+        result.from_cache = true
         return SongWaveform(result)
     }
     buckets[0] = PSWaveformBucket()
     try require(copied.entryID == UInt64.max && copied.sampleRate == 44100 && copied.totalFrames == 300 &&
-                copied.framesPerBucket == 256 && copied.peak == 1.5 && copied.buckets.count == 2 &&
+                copied.framesPerBucket == 256 && copied.peak == 1.5 && copied.fromCache && copied.buckets.count == 2 &&
                 copied.buckets[0].minimum == -1.5 && copied.buckets[0].maximum == 0.75 &&
                 copied.buckets[1].maximum == 0.25,
                 "Waveform copies lost amplitudes, source timing, entry identity, or array ownership.")
@@ -216,14 +217,14 @@ private func waveformRequests(source: URL) async throws {
     }
     try require(waveform.entryID == song.entryID && waveform.sampleRate == song.sampleRate &&
                 Double(waveform.totalFrames) / waveform.sampleRate == song.duration &&
-                !waveform.buckets.isEmpty && song.sections.isEmpty,
+                !waveform.buckets.isEmpty && !waveform.fromCache && song.sections.isEmpty,
                 "Swift lost waveform identity, duration, or invented source sections.")
     try await withThrowingTaskGroup(of: Void.self) { group in
         for index in 0..<12 {
             group.addTask {
                 if index.isMultiple(of: 2) {
                     guard case let .ready(result) = await backend.waveform(entryID: song.entryID),
-                          result.entryID == song.entryID && result.buckets.count == waveform.buckets.count else {
+                          result.entryID == song.entryID && result.fromCache && result.buckets.count == waveform.buckets.count else {
                         throw CheckFailure(message: "Concurrent waveform requests were rejected or mixed up.")
                     }
                 } else {

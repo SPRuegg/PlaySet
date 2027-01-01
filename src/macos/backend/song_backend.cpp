@@ -508,7 +508,10 @@ struct PSBackend {
       } catch (...) {}
     } catch (...) {}
     complete_request();
-    if (result->success) waveforms.set_source(reply.song.waveform_source);
+    if (result->success) {
+      waveforms.set_source(reply.song.waveform_source);
+      if (request.set_command == PSSetCommandRemove) waveforms.remove_entry(request.entry_id);
+    }
     request.set_completion(request.context, result);
   }
 

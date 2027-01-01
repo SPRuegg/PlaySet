@@ -33,6 +33,7 @@ A successful `PSWaveformResult` supplies:
 - `frames_per_bucket`, describing each full bucket's frame range.
 - `buckets` and `bucket_count`, holding the negative and positive extents in playback order.
 - `peak`, the largest absolute source value across the overview.
+- `from_cache`, telling you whether a previously prepared overview was reused.
 
 The calculation uses [generate_waveform()](../../audio/waveform/WaveformOverview.md) with its default bucket limit. All supplied stems participate at original volume, including reference tracks. Track volume, mute, solo, and master controls do not affect it. Stereo extents remain visible, shorter stems contribute silence after ending, and combined values are not clipped or normalized.
 
@@ -46,7 +47,21 @@ Loading, switching, transport, mixer controls, and signal inspection stay on the
 
 Only one waveform request can be pending or executing at a time. Its admission slot becomes available before the completion callback runs, just like the control API's slot. A slow callback still holds up the waveform worker's next scan, but it does not hold up transport or mixer requests.
 
-The overview is prepared only when requested. Opening a song does not automatically scan it, and the bridge does not cache completed waveforms or save them to disk. No audio output is created for the scan.
+The overview is prepared only when requested. Opening a song through this C API does not automatically scan it. No audio output is created for the scan.
+
+## Reusing prepared waveforms
+
+Once a waveform is ready, the backend keeps its compact overview while its set entry remains present. Switching away does not discard it, and switching back does not require decoding the same unchanged sources again. There is no recently used entry limit that evicts another song still in your set.
+
+Entries with the same ordered source files and audio attributes can share one overview. Each result still carries the entry ID you requested, so repeated songs keep their own identities and mixer settings. Volumes, mute, solo, master settings, timing metadata, and the current playback position do not affect the source overview or invalidate it.
+
+Before a cached overview is reused, the worker checks its files' identity, size, and modification and change timestamps. When a source changes, entries that shared its old overview stop reusing that data. The next request scans the current source if its attributes still match the loaded song, or reports a failure if they do not. A missing or unreadable source is not hidden by a cache hit. These inexpensive checks are not content fingerprints.
+
+Removing an entry releases its ownership of the cached data. If another entry shares that overview, the data stays available for that entry. Once the last entry using it is removed, later requests must prepare it again. Closing the backend releases the remaining cached data.
+
+Only complete, verified results enter the cache. Failed or cancelled scans do not publish partial overviews. Cancelling delivery after an overview has already completed does not discard otherwise valid data retained by another entry.
+
+The cache stores waveform buckets and source descriptions, not whole-song PCM buffers or open decoders. Memory grows with the distinct source collections retained by your set, with at most 65,536 buckets per overview. Nothing is written to disk.
 
 ## Cancellation and switching songs
 
@@ -64,7 +79,7 @@ Destroying the backend requests cancellation and waits for the waveform worker a
 let result = await backend.waveform(entryID: song.entryID)
 ```
 
-You receive `.ready(SongWaveform)`, `.cancelled`, or `.failed(message)`. `SongWaveform` owns its bucket values, so you can retain it after the native callback has returned. The declarations live in `src/macos/backend/SongWaveform.swift`.
+You receive `.ready(SongWaveform)`, `.cancelled`, or `.failed(message)`. `SongWaveform` owns its bucket values, so you can retain it after the native callback has returned. Its `fromCache` value tells you whether the source overview was reused. The declarations live in `src/macos/backend/SongWaveform.swift`.
 
 Swift waveform requests wait their turn through a separate gate. They do not queue behind a long song load or occupy the gate used for playback controls. Ask for the waveform after a successful load or activation, once you have that entry's ID.
 

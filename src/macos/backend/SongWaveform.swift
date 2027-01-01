@@ -26,6 +26,7 @@ struct SongWaveform: Sendable {
     let framesPerBucket: Int64
     let buckets: [WaveformBucket]
     let peak: Double
+    let fromCache: Bool
 
     init(_ result: PSWaveformResult) {
         entryID = result.entry_id
@@ -36,6 +37,7 @@ struct SongWaveform: Sendable {
             WaveformBucket(minimum: $0.minimum, maximum: $0.maximum)
         }
         peak = result.peak
+        fromCache = result.from_cache
     }
 }
 

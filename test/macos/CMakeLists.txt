@@ -16,7 +16,8 @@ target_compile_options(native_song_backend_test PRIVATE -Wall -Wextra -Wpedantic
 add_dependencies(native_song_backend_test playset_test_fixtures)
 foreach(case IN ITEMS collections configuration metadata timing artwork relinking relink_failures projects admission playback volumes volume_failures
     track_mixer track_mixer_failures master_mute signals set_entries set_switching set_failures set_sources
-    waveform waveform_failures waveform_concurrent waveform_cancel waveform_switch_cancel waveform_shutdown)
+    waveform waveform_failures waveform_concurrent waveform_cancel waveform_switch_cancel waveform_shutdown
+    waveform_cache_reuse waveform_cache_sources waveform_cache_lifetime waveform_cache_cancellation)
   add_test(NAME macos.song_backend_${case} COMMAND native_song_backend_test "${case}"
     "${PROJECT_BINARY_DIR}/test/fixtures")
   set_tests_properties(macos.song_backend_${case} PROPERTIES TIMEOUT 30)

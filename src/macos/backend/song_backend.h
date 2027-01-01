@@ -201,6 +201,7 @@ typedef struct PSWaveformResult {
   size_t bucket_count;
   double peak;
   const char *error;
+  bool from_cache;
 } PSWaveformResult;
 
 typedef void (*PSWaveformCompletion)(void *context, const PSWaveformResult *result);
@@ -276,6 +277,8 @@ bool ps_backend_signal_levels(PSBackend *backend, PSSignalCompletion completion,
 // Results belong to the requested active entry; discard them if your entry changes.
 // The callback runs once on the waveform worker, with the same pointer lifetime
 // and shutdown restrictions as other callbacks. Changing entries cancels the scan.
+// Completed overviews remain cached for their set entries, with source checks
+// before reuse. Removing an entry releases its ownership of cached data.
 uint64_t ps_backend_waveform(PSBackend *backend, uint64_t entry_id,
                              PSWaveformCompletion completion, void *context);
 // Safe before or after completion; only cancels this particular request ID.

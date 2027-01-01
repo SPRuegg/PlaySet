@@ -179,7 +179,7 @@ In Swift, `SongBackend.signalLevels()` waits its turn with the other backend req
 
 Use [Song waveform requests](SongWaveform.md) to prepare the active entry's source waveform. In Swift, call `await backend.waveform(entryID: song.entryID)`. It returns an owned overview, a cancellation, or an explanation of failure.
 
-Decoding runs on its own worker and uses independent readers. It does not occupy playback's command queue, apply mixer settings, or move the current position. Changing the active entry asks an outstanding scan to stop. Compare the returned entry ID with the song you are displaying before using its data.
+Decoding runs on its own worker and uses independent readers. It does not occupy playback's command queue, apply mixer settings, or move the current position. Prepared overviews stay cached while their entries remain in the set, with source checks before reuse. Changing the active entry asks an outstanding scan to stop without discarding previously completed overviews. Compare the returned entry ID with the song you are displaying before using its data.
 
 ## Preserving the current song
 
