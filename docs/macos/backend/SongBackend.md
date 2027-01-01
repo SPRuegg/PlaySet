@@ -10,7 +10,7 @@ Declared in `src/macos/backend/song_backend.h`:
 PSBackend *backend = ps_backend_create();
 ```
 
-The backend starts one worker thread with an empty set and no loaded song. If it cannot be created, you receive a null pointer. Keep the backend alive while you use its song and while requests are outstanding.
+The backend starts a control worker with an empty set and no loaded song, plus a separate worker for waveform preparation. If it cannot be created, you receive a null pointer. Keep the backend alive while you use its song and while requests are outstanding.
 
 The worker owns playback throughout its lifetime. Opening, inspecting, controlling, replacing, and releasing a transport all happen on that same thread. Audio rendering still uses the playback backend's own buffering and output implementation.
 
@@ -62,7 +62,9 @@ The project is inspected again before importing, and the selected set must still
 
 `PSLoadResult` and every pointer reachable from it are valid only during the callback. Copy any strings, arrays, or PNG bytes you want to keep. Do not retain the result pointer or free its fields.
 
-The song summary includes its set entry ID, source, ordered tracks and their settings, duration, sample rate, master settings, stopped state, optional song name and key, optional PNG artwork, and timing counts. Warnings are returned separately from errors. The set retains imported tempo maps, time-signature changes, sections, artwork, and any restored configuration with the appropriate entry.
+The song summary includes its set entry ID, source, ordered tracks and their settings, duration, sample rate, master settings, stopped state, optional song name and key, optional PNG artwork, timing counts, and available sections. Warnings are returned separately from errors. The set retains imported tempo maps, time-signature changes, sections, artwork, and any restored configuration with the appropriate entry.
+
+Each entry in `sections` supplies its ID, name, start, and end in playback-relative seconds. Use the supplied order and keep repeated names as separate sections. `section_count` is zero when there are no sections; you do not need to create a replacement section for a stem-only song. Swift's `LoadedSong.sections` owns copied section values, including their text, so you can keep them after the callback returns.
 
 `PSSongInfo.name` and `PSSongInfo.key` contain the supplied configuration values, or null when absent. Copy their UTF-8 text during the callback, just like the other strings. The source path remains separate; opening or relinking does not substitute a filename or replacement folder name for the saved label. Stem collections and imports without supplied labels report both values as absent.
 
@@ -173,6 +175,12 @@ Like the other requests, signal inspection runs on the owning worker and calls b
 
 In Swift, `SongBackend.signalLevels()` waits its turn with the other backend requests and returns owned `SignalReadings` values or a failure message. Await each refresh before requesting the next one, so a slow load or transport operation does not accumulate inspection requests. Discard readings requested for an earlier song when you replace it.
 
+## Preparing a waveform
+
+Use [Song waveform requests](SongWaveform.md) to prepare the active entry's source waveform. In Swift, call `await backend.waveform(entryID: song.entryID)`. It returns an owned overview, a cancellation, or an explanation of failure.
+
+Decoding runs on its own worker and uses independent readers. It does not occupy playback's command queue, apply mixer settings, or move the current position. Changing the active entry asks an outstanding scan to stop. Compare the returned entry ID with the song you are displaying before using its data.
+
 ## Preserving the current song
 
 A new entry or a switch is fully prepared, including its result summary, before the backend changes the active song. Failure while preparing that summary also leaves the set and playback alone. Missing files, invalid collections, fingerprint mismatches, selection requests, or failed preparation leave the previous song owned by the backend.
@@ -187,6 +195,6 @@ Opening a new song changes the active labels, timing, and artwork too. Earlier e
 ps_backend_destroy(backend);
 ```
 
-Destruction waits for accepted work and its callback to finish, then releases the set and playback on the worker before joining it. Avoid destroying the backend on the UI thread during a load; keep it alive for the application session and arrange shutdown after outstanding work completes. Do not submit requests concurrently with destruction.
+Destruction waits for accepted control work and its callback to finish, then releases the set and playback on the control worker. It asks the waveform worker to stop and joins it after any accepted request's callback has finished. Avoid destroying the backend on the UI thread during a load or waveform scan; keep it alive for the application session and arrange shutdown after outstanding work completes. Do not submit requests concurrently with destruction or destroy the backend from either worker's callback.
 
 The application links `PlaySetBackend.dylib` from its own bundle's `Contents/Frameworks` directory. The console remains independently buildable when `PLAYSET_BUILD_MACOS_APP` is off.

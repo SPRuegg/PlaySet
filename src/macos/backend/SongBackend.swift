@@ -21,7 +21,9 @@ struct LoadedSong: Sendable {
     let artwork: Data?
     let tempoPointCount: Int
     let timeSignatureCount: Int
-    let sectionCount: Int
+    let sections: [LoadedSection]
+
+    var sectionCount: Int { sections.count }
 
     var name: String { songDisplayName(source: source, configuredName: configuredName) }
 
@@ -41,7 +43,7 @@ struct LoadedSong: Sendable {
         artwork = song.artwork_png.map { Data(bytes: $0, count: song.artwork_size) }
         tempoPointCount = song.tempo_point_count
         timeSignatureCount = song.time_signature_count
-        sectionCount = song.section_count
+        sections = UnsafeBufferPointer(start: song.sections, count: song.section_count).map(LoadedSection.init)
     }
 }
 
@@ -321,6 +323,7 @@ private nonisolated func finishOpeningSong(
 final class SongBackend: Sendable {
     private let native: NativeBackendPointer
     private let requests = BackendRequestGate()
+    private let waveformRequests = BackendRequestGate()
 
     init?() {
         guard let pointer = ps_backend_create() else { return nil }
@@ -396,6 +399,13 @@ final class SongBackend: Sendable {
             }
         }
         await requests.release()
+        return result
+    }
+
+    func waveform(entryID: UInt64) async -> WaveformResult {
+        await waveformRequests.acquire()
+        let result = await requestWaveform(native.value, entryID: entryID)
+        await waveformRequests.release()
         return result
     }
 

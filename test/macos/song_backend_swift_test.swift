@@ -164,12 +164,96 @@ private func setEntryRequests(source: URL) async throws {
                 "The remaining occurrence inherited another entry's mixer edits.")
 }
 
+private func copiedSectionsAndWaveform() throws {
+    let song = "/Music/Song.als".withCString { source in
+        "verse-1".withCString { firstID in
+            "verse-2".withCString { secondID in
+                "Verse".withCString { name in
+                    let sections = [PSSectionInfo(id: firstID, name: name, start_seconds: 0.5, end_seconds: 2),
+                                    PSSectionInfo(id: secondID, name: name, start_seconds: 2, end_seconds: 4)]
+                    return sections.withUnsafeBufferPointer { sections in
+                        var info = PSSongInfo()
+                        info.source = source
+                        info.sections = sections.baseAddress
+                        info.section_count = sections.count
+                        return LoadedSong(info)
+                    }
+                }
+            }
+        }
+    }
+    try require(song.sections.map(\.id) == ["verse-1", "verse-2"] &&
+                song.sections.map(\.name) == ["Verse", "Verse"] && song.sectionCount == 2 &&
+                song.sections[0].start == 0.5 && song.sections[0].end == 2 &&
+                song.sections[1].start == 2 && song.sections[1].end == 4,
+                "Section copies lost identities, repeated names, order, boundaries, or text ownership.")
+    var buckets = [PSWaveformBucket(minimum: -1.5, maximum: 0.75),
+                   PSWaveformBucket(minimum: 0, maximum: 0.25)]
+    let copied = buckets.withUnsafeBufferPointer { buckets in
+        var result = PSWaveformResult()
+        result.status = PSWaveformStatusReady
+        result.entry_id = UInt64.max
+        result.sample_rate = 44100
+        result.total_frames = 300
+        result.frames_per_bucket = 256
+        result.buckets = buckets.baseAddress
+        result.bucket_count = buckets.count
+        result.peak = 1.5
+        return SongWaveform(result)
+    }
+    buckets[0] = PSWaveformBucket()
+    try require(copied.entryID == UInt64.max && copied.sampleRate == 44100 && copied.totalFrames == 300 &&
+                copied.framesPerBucket == 256 && copied.peak == 1.5 && copied.buckets.count == 2 &&
+                copied.buckets[0].minimum == -1.5 && copied.buckets[0].maximum == 0.75 &&
+                copied.buckets[1].maximum == 0.25,
+                "Waveform copies lost amplitudes, source timing, entry identity, or array ownership.")
+}
+
+private func waveformRequests(source: URL) async throws {
+    guard let backend = SongBackend(), case let .loaded(song, _) = await backend.load([source]),
+          case let .ready(waveform) = await backend.waveform(entryID: song.entryID) else {
+        throw CheckFailure(message: "Swift could not prepare a source waveform.")
+    }
+    try require(waveform.entryID == song.entryID && waveform.sampleRate == song.sampleRate &&
+                Double(waveform.totalFrames) / waveform.sampleRate == song.duration &&
+                !waveform.buckets.isEmpty && song.sections.isEmpty,
+                "Swift lost waveform identity, duration, or invented source sections.")
+    try await withThrowingTaskGroup(of: Void.self) { group in
+        for index in 0..<12 {
+            group.addTask {
+                if index.isMultiple(of: 2) {
+                    guard case let .ready(result) = await backend.waveform(entryID: song.entryID),
+                          result.entryID == song.entryID && result.buckets.count == waveform.buckets.count else {
+                        throw CheckFailure(message: "Concurrent waveform requests were rejected or mixed up.")
+                    }
+                } else {
+                    guard case .updated = await backend.playback(.inspect),
+                          case .applied = await backend.setVolume(.master, to: 0.5) else {
+                        throw CheckFailure(message: "Waveform preparation blocked playback or mixer requests.")
+                    }
+                }
+            }
+        }
+        try await group.waitForAll()
+    }
+    let cancelled = Task {
+        withUnsafeCurrentTask { $0?.cancel() }
+        return await backend.waveform(entryID: song.entryID)
+    }
+    guard case .cancelled = await cancelled.value,
+          case .ready = await backend.waveform(entryID: song.entryID),
+          case .failed = await backend.waveform(entryID: 0) else {
+        throw CheckFailure(message: "Cancellation or rejection left the Swift waveform gate blocked.")
+    }
+}
+
 @main
 struct SongBackendChecks {
     static func main() async throws {
         try copiedSetEntries()
         try copiedSongMetadata()
         try copiedSignalReadings()
+        try copiedSectionsAndWaveform()
         let sourceFailure = "Saved stems unavailable".withCString { message in
             var result = PSLoadResult()
             result.status = PSLoadStatusRelinkRequired
@@ -186,6 +270,7 @@ struct SongBackendChecks {
         let source = URL(fileURLWithPath: CommandLine.arguments[1])
             .appendingPathComponent("fingerprint/tone.wav")
         try await setEntryRequests(source: source)
+        try await waveformRequests(source: source)
         guard case let .updated(empty) = await backend.signalLevels() else {
             throw CheckFailure(message: "Empty signal inspection failed.")
         }
