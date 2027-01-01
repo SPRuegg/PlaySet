@@ -359,7 +359,11 @@ final class SongWorkspace {
             guard let self, generation == self.songGeneration else { return }
             self.isLoading = false
             switch result {
-            case let .updated(snapshot): self.displaySet(snapshot)
+            case let .updated(snapshot):
+                self.displaySet(snapshot)
+                if let message = snapshot.song?.waveform?.failureMessage {
+                    self.alert = SongOpenAlert(title: "Waveform Unavailable", message: message)
+                }
             case let .failed(message):
                 self.alert = SongOpenAlert(title: "Couldn’t Switch Song", message: message)
             }
@@ -422,7 +426,9 @@ final class SongWorkspace {
 
     private func displayOpenedSong(_ song: LoadedSong, setResult: SetResult) {
         switch setResult {
-        case let .updated(snapshot): displaySet(snapshot)
+        case let .updated(snapshot):
+            if let waveform = song.waveform { displaySet(snapshot.withWaveform(waveform)) }
+            else { displaySet(snapshot) }
         case let .failed(message):
             if !entries.contains(where: { $0.id == song.entryID }) {
                 entries.append(SetEntrySummary(loadedSong: song))
@@ -459,9 +465,10 @@ final class SongWorkspace {
             switch result {
             case let .loaded(song, warnings):
                 if let setResult { self.displayOpenedSong(song, setResult: setResult) }
-                if !warnings.isEmpty, self.alert == nil {
+                let messages = warnings + [song.waveform?.failureMessage].compactMap { $0 }
+                if !messages.isEmpty, self.alert == nil {
                     self.alert = SongOpenAlert(title: "Song Opened with Warnings",
-                                               message: warnings.joined(separator: "\n"))
+                                               message: messages.joined(separator: "\n"))
                 }
             case let .selectionRequired(candidates):
                 self.selection = LiveSetChoice(sources: sources, candidates: candidates)

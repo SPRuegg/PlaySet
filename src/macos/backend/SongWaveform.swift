@@ -45,6 +45,14 @@ enum WaveformResult: Sendable {
     case ready(SongWaveform)
     case cancelled
     case failed(String)
+
+    var failureMessage: String? {
+        switch self {
+        case .ready: nil
+        case .cancelled: "Waveform preparation was cancelled."
+        case let .failed(message): message
+        }
+    }
 }
 
 private final class WaveformCompletion: Sendable {

@@ -81,7 +81,15 @@ let result = await backend.waveform(entryID: song.entryID)
 
 You receive `.ready(SongWaveform)`, `.cancelled`, or `.failed(message)`. `SongWaveform` owns its bucket values, so you can retain it after the native callback has returned. Its `fromCache` value tells you whether the source overview was reused. The declarations live in `src/macos/backend/SongWaveform.swift`.
 
-Swift waveform requests wait their turn through a separate gate. They do not queue behind a long song load or occupy the gate used for playback controls. Ask for the waveform after a successful load or activation, once you have that entry's ID.
+Explicit Swift waveform requests wait their turn through a separate gate. They do not queue behind a long song load or occupy the gate used for playback controls. For a refresh, pass the active entry's ID.
+
+Swift's `load()`, `relink()`, and `activateEntry()` include this preparation in their loading flow. They return once the source overview is ready or its preparation has failed, reusing a verified cache entry when available. You receive the result in `LoadedSong.waveform`; you do not need to start a second scan when displaying that song.
+
+A waveform failure does not turn a successful audio load into a failed load. The song still opens stopped, with its waveform result set to `.failed(message)` or `.cancelled`. `failureMessage` gives you an explanation you can report while keeping the song usable. Existing import warnings and restored settings stay intact.
+
+This loading integration prepares source data only. It does not build drawing paths, create display elements, or emit preparation text or progress events. The control request gate is released before waiting for the waveform worker, so other backend controls can still run.
+
+Inspecting the set or moving an entry does not prepare another overview. Their summaries can have `waveform = nil`; if you refresh a summary for an unchanged active entry, keep its already prepared waveform. `LoadedSong.withWaveform()` and `SetSnapshot.withWaveform()` let you attach that result to a copied summary without changing the original value.
 
 Cancelling the Swift task asks the native request to stop. A task cancelled while waiting its turn skips native preparation when it reaches the gate. Cancellation is associated with the exact request ID, including when it arrives before the C function has returned that ID.
 

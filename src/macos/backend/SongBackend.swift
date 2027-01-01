@@ -22,10 +22,17 @@ struct LoadedSong: Sendable {
     let tempoPointCount: Int
     let timeSignatureCount: Int
     let sections: [LoadedSection]
+    private(set) var waveform: WaveformResult?
 
     var sectionCount: Int { sections.count }
 
     var name: String { songDisplayName(source: source, configuredName: configuredName) }
+
+    func withWaveform(_ waveform: WaveformResult) -> LoadedSong {
+        var song = self
+        song.waveform = waveform
+        return song
+    }
 
     init(_ song: PSSongInfo) {
         entryID = song.entry_id
@@ -60,6 +67,11 @@ enum SongOpenResult: Sendable {
     case selectionRequired([URL])
     case relinkRequired(String)
     case failed(String)
+
+    func withWaveform(_ waveform: WaveformResult) -> SongOpenResult {
+        guard case let .loaded(song, warnings) = self else { return self }
+        return .loaded(song.withWaveform(waveform), warnings: warnings)
+    }
 
     init(_ result: PSLoadResult) {
         switch result.status {
@@ -348,7 +360,7 @@ final class SongBackend: Sendable {
             }
         }
         await requests.release()
-        return result
+        return await prepareWaveform(result)
     }
 
     func relink(_ file: URL, replacementFolder: URL) async -> SongOpenResult {
@@ -368,7 +380,7 @@ final class SongBackend: Sendable {
             }
         }
         await requests.release()
-        return result
+        return await prepareWaveform(result)
     }
 
     func setEntries() async -> SetResult {
@@ -376,7 +388,16 @@ final class SongBackend: Sendable {
     }
 
     func activateEntry(_ id: UInt64) async -> SetResult {
-        await setRequest(PSSetCommandActivate, entryID: id)
+        let result = await setRequest(PSSetCommandActivate, entryID: id)
+        guard case let .updated(snapshot) = result, let song = snapshot.song else { return result }
+        let prepared = await waveform(entryID: song.entryID)
+        return .updated(snapshot.withWaveform(prepared))
+    }
+
+    private func prepareWaveform(_ result: SongOpenResult) async -> SongOpenResult {
+        guard case let .loaded(song, _) = result else { return result }
+        let prepared = await waveform(entryID: song.entryID)
+        return result.withWaveform(prepared)
     }
 
     func moveEntry(_ id: UInt64, to position: Int) async -> SetResult {
