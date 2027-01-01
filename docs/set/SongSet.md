@@ -19,6 +19,47 @@ You supply the configuration separately, after using the existing loading or cap
 
 Adding an entry does not open files, verify fingerprints, or start playback. You are responsible for preparing the configuration from the supplied source before adding it. If validation or storing the new entry fails, the existing entries and their order stay unchanged.
 
+## Adding and activating together
+
+Use `add_and_activate(source, configuration)` when the new entry should become the active song as part of the same operation:
+
+```cpp
+const auto configuration = playset::read_song_configuration(file);
+const auto entry_id = set.add_and_activate(file, configuration);
+```
+
+The source and configuration follow the same rules as `add()`. This operation also opens and verifies the recorded stems and prepares stopped playback at the beginning. It appends the entry only after preparation succeeds, then retains the outgoing song's current mixer settings and switches to the new entry. Existing entries keep their order, identities, and independent settings.
+
+If the configuration, source verification, output setup, or entry storage fails, you receive an exception without an extra entry appearing in the set. Your current song stays active with its live settings and position, and a playing song keeps playing. Failed attempts do not consume an entry ID or update the outgoing entry's stored settings.
+
+You can add the same song again through this operation. It receives a separate entry ID and the supplied configuration values, while the previous occurrence keeps its own edits. The set releases the previous playback resources after a successful switch; it does not keep every entry's audio buffered.
+
+Like activation, this operation performs blocking preparation on the set's control thread. Saving the configuration remains a separate operation.
+
+Saved entries normally reopen only their configured tracks. If you are opening a saved file and need its usual complete-folder check, pass `SongSourceScope::complete_folder` as the final argument. Switching back to an existing entry still uses its recorded track list.
+
+## Adding prepared audio
+
+You can also add audio that you have already opened through the loader or an importer:
+
+```cpp
+const auto entry_id = set.add_and_activate(selected_files, playset::prepare_stems(selected_files));
+```
+
+Pass the `PreparedSong` directly, rather than creating a saved configuration first. This keeps individually selected files usable even when they live in different folders or share a filename. A folder or Live Set import can use this overload too. The entry remembers the exact audio paths and their order, so switching back does not pull in other files from those folders.
+
+For an imported song, you can pass its timing and artwork along with the prepared audio:
+
+```cpp
+const auto entry_id = set.add_and_activate(
+    source_path, std::move(imported.audio),
+    playset::capture_song_timing(imported.timing), std::move(imported.artwork));
+```
+
+Your timing and artwork are checked before the set changes. Playback starts out stopped, with each track and the master at their original volume and no mute or solo selections. Each occurrence then keeps its own edits, timing, and artwork. Missing metadata stays absent.
+
+If preparation, output setup, or storing the entry fails, your current set and playback stay as they were. The set also checks that source files did not change while it prepared the output. This overload adds an in-memory audio entry; it does not create or write a saved song configuration.
+
 ## Identity and independent settings
 
 Each `SetEntry` holds three things:
@@ -27,27 +68,32 @@ Each `SetEntry` holds three things:
 | --- | --- |
 | `id` | The identity of this occurrence in the set. |
 | `source` | The source path or explicit list of audio files. |
-| `configuration` | An owned copy of the song configuration, including track and master settings and any name, key, timing, or artwork. |
+| `configuration` | Either a saved `SongConfiguration` or an in-memory `SetAudioConfiguration`, owning this entry's settings and available metadata. |
 
-An entry ID is different from a song ID. If you add the same song twice, both entries keep the original song and track IDs, but their entry IDs differ. Changing the configuration you supplied after adding it does not change either stored entry.
+An entry ID is different from a song ID. If you add the same saved song twice, both entries keep the original song and track IDs, but their entry IDs differ. Prepared audio has no saved song ID; its entry ID still identifies that occurrence. Changing the configuration you supplied after adding it does not change either stored entry.
 
 Entry IDs are nonzero unsigned 64-bit values, assigned within each set. Treat them as handles for that set rather than as globally unique song identities. They stay with their entries when you reorder songs.
 
 ## Names, keys, timing, and artwork
 
-You can use the existing song reader, audio loader, and import APIs to prepare songs before adding them. For a saved song, pass the configuration returned by `read_song_configuration()`. For a loaded audio collection or import, use `SongConfigurationCapture` to capture its configuration, including any imported timing and artwork.
+For a saved song, pass the configuration returned by `read_song_configuration()`. For an audio collection or import, pass the prepared audio directly as shown above. If you already have a valid captured configuration, you can use the saved-configuration overload as well.
 
-Read an entry's optional name and key from `configuration.name` and `configuration.key`. Repeated entries keep their own copies, so you can supply different labels for two occurrences of the same song without changing their shared audio. Switching, reordering, or removing another entry keeps those values with the intended occurrence. Missing labels stay absent; the set does not choose a filename fallback for you.
+The entry's `configuration` is a variant. Use `std::get_if` to check which kind you have:
 
-Each entry keeps the optional tempo map, time-signature changes, and sections in `configuration.timing`. Section IDs, repeated names, order, and boundaries stay as supplied. Use `restore_song_timing(entry.configuration.timing)` when you want those values as a runtime `SongTiming`.
+```cpp
+const auto &entry = set.entry(entry_id);
+const auto *saved = std::get_if<playset::SongConfiguration>(&entry.configuration);
+```
 
-The cover is available through `configuration.artwork`, which owns its PNG bytes and dimensions. You do not need the original image file to keep showing it. Adding the same song again makes an independent copy of its metadata as well as its mixer settings.
+When `saved` is non-null, you can read supplied labels through `saved->name` and `saved->key`. Saved configurations keep any supplied name and key. Repeated entries own separate copies, and missing labels stay absent. The set does not choose a filename fallback for you.
+
+Both kinds keep optional timing in their `timing` field and an owned cover in `artwork`. Use `restore_song_timing(configuration.timing)` to read the tempo map, time-signature changes, and sections as a runtime `SongTiming`. Section IDs, repeated names, order, and boundaries stay as supplied. The cover owns its PNG bytes and dimensions, so you do not need the original image file to keep showing it.
 
 Stem-only songs and older saved configurations can have no timing or artwork. The set leaves missing information absent, and keeps an explicitly empty section list distinct from an omitted one. Switching to a song with no cover or timing does not give it the previous song's information.
 
-The source field remembers what you originally selected. Activation uses the configuration's recorded track list, so switching back does not reread an import document or saved configuration and overwrite your in-memory settings. The source audio must still be available and pass verification. For individual audio selections, the existing configuration format requires the selected stems to share a folder and have distinct filenames.
+The source field remembers what you originally selected. Activation uses the recorded track paths rather than rereading an import document or saved configuration and overwriting your in-memory settings. Saved configurations use their stem folder and filenames; prepared-audio entries keep a complete source path for each track. Saved configurations retain their existing single-folder requirements.
 
-Invalid supplied timing or artwork makes `add()` fail before the set changes. Reordering, switching, and removing other entries preserve a remaining entry's metadata without writing it back to its source.
+Invalid supplied timing or artwork makes adding an entry fail before the set changes. Reordering, switching, and removing other entries preserve a remaining entry's metadata without writing it back to its source.
 
 ## Reading and reordering
 
@@ -77,6 +123,6 @@ Removing an unknown or already removed ID throws `std::out_of_range` without cha
 
 ## Ownership
 
-Use this API on one control thread, outside the audio callback. Entries own their paths and configuration values. Adding entries does not keep audio decoders or playback buffers open. The set lives in memory and does not write changes to disk.
+Use this API on one control thread, outside the audio callback. Entries own their paths and configuration values. Inactive entries do not keep audio decoders or playback buffers open. Calling `add()` alone does not prepare playback. The set lives in memory and does not write changes to disk.
 
 You can [activate an entry](SongSetPlayback.md) to give it playback resources. The set owns that transport and keeps its entry identity separate from its position in the song order. You cannot copy or move the set itself.

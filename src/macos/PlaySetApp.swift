@@ -19,7 +19,7 @@ struct PlaySetApp: App {
             CommandGroup(replacing: .newItem) {
                 Button("Open Song…", action: workspace.openSong)
                     .keyboardShortcut("o", modifiers: .command)
-                    .disabled(!workspace.canOpen)
+                    .disabled(!workspace.canChangeSong)
             }
             CommandMenu("Playback") {
                 Button("Play", action: workspace.play).disabled(!workspace.canPlay)

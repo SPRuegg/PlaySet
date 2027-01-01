@@ -3,7 +3,7 @@ if(NOT APPLE)
 endif()
 
 add_library(playset_native_backend SHARED backend/song_backend.cpp)
-target_link_libraries(playset_native_backend PRIVATE PlaySet::Importing PlaySet::SongPlayback)
+target_link_libraries(playset_native_backend PRIVATE PlaySet::Importing PlaySet::Set)
 target_include_directories(playset_native_backend PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/backend")
 set_target_properties(playset_native_backend PROPERTIES
   CXX_EXTENSIONS OFF
@@ -106,9 +106,15 @@ set(PLAYSET_MACOS_SOURCES
   "${CMAKE_CURRENT_SOURCE_DIR}/PlaySetApp.swift"
   "${CMAKE_CURRENT_SOURCE_DIR}/ContentView.swift"
   "${CMAKE_CURRENT_SOURCE_DIR}/backend/SongBackend.swift"
+  "${CMAKE_CURRENT_SOURCE_DIR}/backend/SetEntries.swift"
   "${CMAKE_CURRENT_SOURCE_DIR}/backend/SignalReadings.swift"
   "${CMAKE_CURRENT_SOURCE_DIR}/SongWorkspace.swift"
   "${CMAKE_CURRENT_SOURCE_DIR}/SongOpeningView.swift"
+  "${CMAKE_CURRENT_SOURCE_DIR}/set/SetSection.swift"
+  "${CMAKE_CURRENT_SOURCE_DIR}/set/SongTile.swift"
+  "${CMAKE_CURRENT_SOURCE_DIR}/set/SongReorder.swift"
+  "${CMAKE_CURRENT_SOURCE_DIR}/set/SetPointerPress.swift"
+  "${CMAKE_CURRENT_SOURCE_DIR}/set/AddSongTile.swift"
   "${CMAKE_CURRENT_SOURCE_DIR}/mixer/MixerSection.swift"
   "${CMAKE_CURRENT_SOURCE_DIR}/mixer/TrackMixerButtons.swift"
   "${CMAKE_CURRENT_SOURCE_DIR}/mixer/MasterMuteButton.swift"

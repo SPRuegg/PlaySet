@@ -2,11 +2,14 @@
 
 #include "importing/ableton/ableton_project.hpp"
 #include "songs/song_configuration_playback.hpp"
-#include "songs/song_configuration_relink_playback.hpp"
+#include "songs/song_configuration_relink.hpp"
+#include "set/song_set.hpp"
 #include "songs/song_file.hpp"
 
+#include <algorithm>
 #include <condition_variable>
 #include <exception>
+#include <map>
 #include <memory>
 #include <mutex>
 #include <optional>
@@ -20,14 +23,19 @@ namespace {
 namespace fs = std::filesystem;
 using namespace playset;
 
-struct LoadedSong {
-  std::unique_ptr<Transport> transport;
-  std::string source;
+struct SongCandidate {
+  SetEntrySource source;
   std::optional<SongConfiguration> configuration;
-  std::optional<SongTiming> timing;
+  PreparedSong audio{};
+  SongConfigurationTiming timing;
   std::optional<SongArtwork> artwork;
   std::vector<std::string> warnings;
 };
+
+std::string display_source(const SetEntrySource &source) {
+  if (const auto *path = std::get_if<fs::path>(&source)) return path->string();
+  return std::get<std::vector<fs::path>>(source).front().parent_path().string();
+}
 
 PSPlaybackState playback_state(const TransportSnapshot &snapshot) {
   PSPlaybackStatus status = PSPlaybackStatusStopped;
@@ -46,52 +54,48 @@ std::string extension(const fs::path &file) {
   return value;
 }
 
-LoadedSong load(const std::vector<fs::path> &paths, const std::optional<fs::path> &selected) {
-  LoadedSong song;
+SongCandidate load(const std::vector<fs::path> &paths, const std::optional<fs::path> &selected) {
+  SongCandidate song;
   if (paths.size() == 1) {
     const auto source = fs::canonical(paths.front());
-    song.source = source.string();
+    song.source = source;
     const bool directory = fs::is_directory(source);
     if (selected && !directory)
       throw std::invalid_argument("Select a Live Set only when opening a project folder.");
     if (!directory && extension(source) == ".plsong") {
       song.configuration = read_song_configuration(source);
-      song.timing = restore_song_timing(song.configuration->timing);
-      song.artwork = song.configuration->artwork;
-      song.transport = restore_song_configuration(*song.configuration);
       return song;
     }
     if ((!directory && extension(source) == ".als") ||
         (directory && (selected || !discover_ableton_sets(source).empty()))) {
       auto imported = directory ? import_ableton_project(source, selected) : import_song(source);
-      song.transport = std::make_unique<Transport>(std::move(imported.audio));
-      song.timing = std::move(imported.timing);
+      song.audio = std::move(imported.audio);
+      song.timing = capture_song_timing(imported.timing);
       song.artwork = std::move(imported.artwork);
       song.warnings = std::move(imported.warnings);
       return song;
     }
     if (directory) {
-      song.transport = std::make_unique<Transport>(prepare_stems(source));
+      song.audio = prepare_stems(source);
       return song;
     }
   } else if (selected) {
     throw std::invalid_argument("A Live Set selection requires a single project folder.");
   }
   auto audio = prepare_stems(std::span<const fs::path>(paths));
-  song.source = audio.stems.front().info().path.parent_path().string();
-  song.transport = std::make_unique<Transport>(std::move(audio));
+  std::vector<fs::path> canonical_paths;
+  canonical_paths.reserve(audio.stems.size());
+  for (const auto &stem : audio.stems) canonical_paths.push_back(stem.info().path);
+  song.source = std::move(canonical_paths);
+  song.audio = std::move(audio);
   return song;
 }
 
-LoadedSong relink(const fs::path &file, const fs::path &replacement_folder) {
-  LoadedSong song;
-  const auto source = fs::canonical(file);
-  auto restored = restore_relinked_song_configuration(read_song_configuration(source), replacement_folder);
-  song.source = source.string();
-  song.configuration = std::move(restored.configuration);
-  song.timing = restore_song_timing(song.configuration->timing);
-  song.artwork = song.configuration->artwork;
-  song.transport = std::move(restored.transport);
+SongCandidate relink(const fs::path &file, const fs::path &replacement_folder) {
+  SongCandidate song;
+  song.source = fs::canonical(file);
+  song.configuration = relink_song_configuration(read_song_configuration(std::get<fs::path>(song.source)),
+                                                 replacement_folder);
   return song;
 }
 
@@ -105,49 +109,62 @@ struct Reply {
   std::vector<const char *> candidate_pointers;
   std::vector<TrackSnapshot> tracks;
   std::vector<PSTrackInfo> track_info;
+  std::vector<std::string> warnings;
   std::vector<const char *> warning_pointers;
+  std::optional<SongArtwork> artwork;
 
-  void describe(LoadedSong &song) {
-    if (!song.transport) {
-      result.status = PSLoadStatusEmpty;
-      return;
-    }
-    const auto state = song.transport->snapshot();
-    tracks = song.transport->tracks();
+  void describe(const SetEntrySource &entry_source, const SongConfiguration *configuration,
+                const SongConfigurationTiming &timing, const std::optional<SongArtwork> &cover,
+                Transport &transport, SetEntryId id, const std::vector<std::string> &messages = {}) {
+    const auto state = transport.snapshot();
+    tracks = transport.tracks();
     track_info.reserve(tracks.size());
     for (const auto &track : tracks)
       track_info.push_back({track.id, track.name.c_str(), track.volume, track.muted, track.solo});
-    source = song.source;
+    source = display_source(entry_source);
     info.source = source.c_str();
-    if (song.configuration) {
-      name = song.configuration->name;
-      key = song.configuration->key;
+    if (configuration) {
+      name = configuration->name;
+      key = configuration->key;
     }
     info.name = name ? name->c_str() : nullptr;
     info.key = key ? key->c_str() : nullptr;
+    info.entry_id = id;
     info.tracks = track_info.data();
     info.track_count = track_info.size();
-    info.sample_rate = song.transport->stems().front().sample_rate;
+    info.sample_rate = transport.stems().front().sample_rate;
     info.duration_seconds = state.duration_seconds;
     info.master_volume = state.master_volume;
     info.master_muted = state.master_muted;
     info.stopped = state.status == TransportStatus::stopped && state.position_seconds == 0;
-    if (song.timing) {
-      info.tempo_point_count = song.timing->tempo_map.size();
-      info.time_signature_count = song.timing->time_signatures.size();
-      info.section_count = song.timing->sections.size();
+    info.tempo_point_count = timing.tempo_map ? timing.tempo_map->size() : 0;
+    info.time_signature_count = timing.time_signatures ? timing.time_signatures->size() : 0;
+    info.section_count = timing.sections ? timing.sections->size() : 0;
+    artwork = cover;
+    if (artwork) {
+      info.artwork_png = artwork->png.data();
+      info.artwork_size = artwork->png.size();
+      info.artwork_width = artwork->width;
+      info.artwork_height = artwork->height;
     }
-    if (song.artwork) {
-      info.artwork_png = song.artwork->png.data();
-      info.artwork_size = song.artwork->png.size();
-      info.artwork_width = song.artwork->width;
-      info.artwork_height = song.artwork->height;
-    }
-    for (const auto &warning : song.warnings) warning_pointers.push_back(warning.c_str());
+    warnings = messages;
+    for (const auto &warning : warnings) warning_pointers.push_back(warning.c_str());
     result.status = PSLoadStatusLoaded;
     result.song = &info;
     result.warnings = warning_pointers.data();
     result.warning_count = warning_pointers.size();
+  }
+
+  void describe(const SetEntry &entry, Transport &transport, const std::vector<std::string> &messages = {}) {
+    std::visit([&](const auto &configuration) {
+      describe(entry.source, std::get_if<SongConfiguration>(&entry.configuration),
+               configuration.timing, configuration.artwork, transport, entry.id, messages);
+    }, entry.configuration);
+  }
+
+  void describe(SongSet &set, const std::vector<std::string> &messages = {}) {
+    if (const auto id = set.active_entry()) describe(set.entry(*id), *set.transport(), messages);
+    else result.status = PSLoadStatusEmpty;
   }
 
   void selection(const AbletonSetSelectionRequired &selection) {
@@ -161,8 +178,72 @@ struct Reply {
   }
 };
 
+struct EntrySummary {
+  PSSetEntryInfo info{};
+  std::string source;
+  std::optional<std::string> name, key;
+  std::optional<SongArtwork> artwork;
+
+  explicit EntrySummary(const SetEntry &entry) : source(display_source(entry.source)) {
+    info.id = entry.id;
+    if (const auto *saved = std::get_if<SongConfiguration>(&entry.configuration)) {
+      name = saved->name;
+      key = saved->key;
+    }
+    std::visit([&](const auto &configuration) {
+      artwork = configuration.artwork;
+      if (configuration.timing.tempo_map) {
+        info.has_initial_tempo = true;
+        info.initial_tempo = configuration.timing.tempo_map->front().bpm;
+      }
+    }, entry.configuration);
+  }
+
+  PSSetEntryInfo view() const noexcept {
+    auto value = info;
+    value.source = source.c_str();
+    value.name = name ? name->c_str() : nullptr;
+    value.key = key ? key->c_str() : nullptr;
+    if (artwork) {
+      value.artwork_png = artwork->png.data();
+      value.artwork_size = artwork->png.size();
+      value.artwork_width = artwork->width;
+      value.artwork_height = artwork->height;
+    }
+    return value;
+  }
+};
+
+struct SetReply {
+  PSSetResult result{};
+  std::string error;
+  std::vector<EntrySummary> entries;
+  std::vector<PSSetEntryInfo> views;
+  Reply song;
+
+  void describe(std::span<const SetEntry *const> order, const SetEntry *active, Transport *transport) {
+    entries.reserve(order.size());
+    views.reserve(order.size());
+    for (const auto *entry : order) entries.emplace_back(*entry);
+    for (const auto &entry : entries) views.push_back(entry.view());
+    if (active) {
+      song.describe(*active, *transport);
+      result.active_entry_id = active->id;
+      result.song = &song.info;
+      result.playback = playback_state(transport->snapshot());
+    }
+    result.entries = views.data();
+    result.entry_count = views.size();
+    result.success = true;
+  }
+};
+
 struct Request {
   bool inspect = false;
+  PSSetCompletion set_completion = nullptr;
+  PSSetCommand set_command = PSSetCommandInspect;
+  SetEntryId entry_id = 0;
+  size_t position = 0;
   std::vector<fs::path> paths;
   std::optional<fs::path> selected;
   std::optional<fs::path> replacement_folder;
@@ -188,6 +269,7 @@ struct PSBackend {
   bool closing = false;
   bool busy = false;
   std::unique_ptr<Request> pending;
+  std::map<SetEntryId, std::vector<std::string>> entry_warnings;
   std::thread worker;
 
   PSBackend() : worker([this] { run(); }) {}
@@ -216,19 +298,19 @@ struct PSBackend {
     busy = false;
   }
 
-  void playback(LoadedSong &song, const Request &request) {
+  void playback(Transport *transport, const Request &request) {
     PSPlaybackResult result{};
     result.error = "Unable to complete the playback request.";
     std::string error;
     try {
-      if (song.transport) {
+      if (transport) {
         switch (request.command) {
-        case PSPlaybackCommandPlay: song.transport->play(); break;
-        case PSPlaybackCommandPause: song.transport->pause(); break;
-        case PSPlaybackCommandStop: song.transport->stop(); break;
+        case PSPlaybackCommandPlay: transport->play(); break;
+        case PSPlaybackCommandPause: transport->pause(); break;
+        case PSPlaybackCommandStop: transport->stop(); break;
         case PSPlaybackCommandInspect: break;
         }
-        result.state = playback_state(song.transport->snapshot());
+        result.state = playback_state(transport->snapshot());
       } else if (request.command != PSPlaybackCommandInspect) {
         throw std::runtime_error("Open a song before using playback controls.");
       }
@@ -241,14 +323,14 @@ struct PSBackend {
     request.playback_completion(request.context, &result);
   }
 
-  void set_volume(LoadedSong &song, const Request &request) {
+  void set_volume(Transport *transport, const Request &request) {
     PSVolumeResult result{};
     result.error = "Unable to complete the volume request.";
     std::string error;
     try {
-      if (!song.transport) throw std::runtime_error("Open a song before adjusting volume.");
-      if (request.master_volume) song.transport->set_master_volume(request.volume);
-      else song.transport->set_track_volume(request.track_id, request.volume);
+      if (!transport) throw std::runtime_error("Open a song before adjusting volume.");
+      if (request.master_volume) transport->set_master_volume(request.volume);
+      else transport->set_track_volume(request.track_id, request.volume);
       result.success = true;
       result.volume = request.volume;
       result.error = nullptr;
@@ -259,27 +341,27 @@ struct PSBackend {
     request.volume_completion(request.context, &result);
   }
 
-  void set_track_mixer(LoadedSong &song, const Request &request) {
+  void set_track_mixer(Transport *transport, const Request &request) {
     PSTrackMixerResult result{};
     result.error = "Unable to complete the track mixer request.";
     std::string error;
     std::vector<PSTrackMixerState> flags;
     try {
-      if (!song.transport) throw std::runtime_error("Open a song before adjusting track controls.");
-      auto tracks = song.transport->tracks();
+      if (!transport) throw std::runtime_error("Open a song before adjusting track controls.");
+      auto tracks = transport->tracks();
       flags.reserve(tracks.size());
       switch (request.mixer_command) {
       case PSTrackMixerCommandMute:
-        song.transport->set_track_muted(request.track_id, request.enabled);
+        transport->set_track_muted(request.track_id, request.enabled);
         tracks.at(request.track_id).muted = request.enabled;
         break;
       case PSTrackMixerCommandSolo:
-        song.transport->set_track_solo(request.track_id, request.enabled);
+        transport->set_track_solo(request.track_id, request.enabled);
         if (request.enabled) for (auto &track : tracks) track.solo = false;
         tracks.at(request.track_id).solo = request.enabled;
         break;
       case PSTrackMixerCommandSoli:
-        song.transport->set_tracks_soli(std::span<const TrackId>(&request.track_id, 1), request.enabled);
+        transport->set_tracks_soli(std::span<const TrackId>(&request.track_id, 1), request.enabled);
         tracks.at(request.track_id).solo = request.enabled;
         break;
       }
@@ -295,13 +377,13 @@ struct PSBackend {
     request.mixer_completion(request.context, &result);
   }
 
-  void set_master_muted(LoadedSong &song, const Request &request) {
+  void set_master_muted(Transport *transport, const Request &request) {
     PSMasterMuteResult result{};
     result.error = "Unable to complete the master mute request.";
     std::string error;
     try {
-      if (!song.transport) throw std::runtime_error("Open a song before adjusting master mute.");
-      song.transport->set_master_muted(request.enabled);
+      if (!transport) throw std::runtime_error("Open a song before adjusting master mute.");
+      transport->set_master_muted(request.enabled);
       result.success = true;
       result.muted = request.enabled;
       result.error = nullptr;
@@ -312,15 +394,15 @@ struct PSBackend {
     request.master_mute_completion(request.context, &result);
   }
 
-  void signal_levels(LoadedSong &song, const Request &request) {
+  void signal_levels(Transport *transport, const Request &request) {
     PSSignalResult result{};
     result.error = "Unable to read signal levels.";
     std::string error;
     std::vector<PSTrackSignalLevels> tracks;
     try {
-      if (song.transport) {
-        result.state = playback_state(song.transport->snapshot());
-        const auto snapshot = song.transport->signal_levels();
+      if (transport) {
+        result.state = playback_state(transport->snapshot());
+        const auto snapshot = transport->signal_levels();
         const auto &readings = snapshot.readings;
         tracks.reserve(readings.track_count);
         for (size_t id = 0; id < readings.track_count; ++id) {
@@ -345,7 +427,7 @@ struct PSBackend {
         result.first_frame = snapshot.first_frame;
         result.end_frame = snapshot.end_frame;
         result.clipped_samples = readings.clipped_samples;
-        result.total_clipped_samples = song.transport->clipped_samples();
+        result.total_clipped_samples = transport->clipped_samples();
       }
       result.success = true;
       result.error = nullptr;
@@ -356,8 +438,67 @@ struct PSBackend {
     request.signal_completion(request.context, &result);
   }
 
+  void manage_set(SongSet &songs, const Request &request) {
+    SetReply reply;
+    PSSetResult fallback{};
+    fallback.error = "Unable to complete the set request.";
+    const PSSetResult *result = &fallback;
+    try {
+      std::vector<const SetEntry *> order;
+      order.reserve(songs.entries().size());
+      for (const auto &entry : songs.entries()) order.push_back(&entry);
+      const SetEntry *active = songs.active_entry() ? &songs.entry(*songs.active_entry()) : nullptr;
+      const auto selected = std::find_if(order.begin(), order.end(), [&](const auto *entry) {
+        return entry->id == request.entry_id;
+      });
+      switch (request.set_command) {
+      case PSSetCommandInspect:
+        reply.describe(order, active, songs.transport());
+        break;
+      case PSSetCommandActivate:
+        if (selected == order.end()) throw std::out_of_range("The set entry does not exist.");
+        if (songs.active_entry() == request.entry_id) {
+          reply.describe(order, active, songs.transport());
+        } else {
+          songs.activate(request.entry_id, [&](Transport &transport) {
+            reply.describe(order, *selected, &transport);
+          });
+        }
+        break;
+      case PSSetCommandMove: {
+        if (selected == order.end()) throw std::out_of_range("The set entry does not exist.");
+        if (request.position >= order.size()) throw std::out_of_range("The set position is outside the song order.");
+        const auto destination = order.begin() + static_cast<std::ptrdiff_t>(request.position);
+        if (selected < destination) std::rotate(selected, selected + 1, destination + 1);
+        else if (selected > destination) std::rotate(destination, selected, selected + 1);
+        reply.describe(order, active, songs.transport());
+        songs.move(request.entry_id, request.position);
+        break;
+      }
+      case PSSetCommandRemove:
+        if (selected == order.end()) throw std::out_of_range("The set entry does not exist.");
+        if (active && active->id == request.entry_id) active = nullptr;
+        order.erase(selected);
+        reply.describe(order, active, active ? songs.transport() : nullptr);
+        songs.remove(request.entry_id);
+        entry_warnings.erase(request.entry_id);
+        break;
+      }
+      result = &reply.result;
+    } catch (const std::exception &failure) {
+      try {
+        reply.error = failure.what();
+        reply.result = {};
+        reply.result.error = reply.error.c_str();
+        result = &reply.result;
+      } catch (...) {}
+    } catch (...) {}
+    complete_request();
+    request.set_completion(request.context, result);
+  }
+
   void run() {
-    LoadedSong current;
+    SongSet songs;
     while (true) {
       std::unique_ptr<Request> request;
       {
@@ -366,24 +507,28 @@ struct PSBackend {
         if (!pending) return;
         request = std::move(pending);
       }
+      if (request->set_completion) {
+        manage_set(songs, *request);
+        continue;
+      }
       if (request->signal_completion) {
-        signal_levels(current, *request);
+        signal_levels(songs.transport(), *request);
         continue;
       }
       if (request->master_mute_completion) {
-        set_master_muted(current, *request);
+        set_master_muted(songs.transport(), *request);
         continue;
       }
       if (request->mixer_completion) {
-        set_track_mixer(current, *request);
+        set_track_mixer(songs.transport(), *request);
         continue;
       }
       if (request->volume_completion) {
-        set_volume(current, *request);
+        set_volume(songs.transport(), *request);
         continue;
       }
       if (request->playback_completion) {
-        playback(current, *request);
+        playback(songs.transport(), *request);
         continue;
       }
       Reply reply;
@@ -394,13 +539,35 @@ struct PSBackend {
       const PSLoadResult *result = &fallback;
       try {
         if (request->inspect) {
-          reply.describe(current);
+          const auto warnings = songs.active_entry() ? entry_warnings.find(*songs.active_entry()) : entry_warnings.end();
+          if (warnings != entry_warnings.end()) reply.describe(songs, warnings->second);
+          else reply.describe(songs);
         } else {
           auto candidate = request->replacement_folder
               ? relink(request->paths.front(), *request->replacement_folder)
               : load(request->paths, request->selected);
-          reply.describe(candidate);
-          current = std::move(candidate);
+          std::map<SetEntryId, std::vector<std::string>> pending_warnings;
+          if (!candidate.warnings.empty()) pending_warnings.emplace(0, candidate.warnings);
+          SetEntryId id;
+          if (candidate.configuration) {
+            const auto &configuration = *candidate.configuration;
+            id = songs.add_and_activate(candidate.source, configuration, [&](Transport &transport) {
+              reply.describe(candidate.source, &configuration, configuration.timing, configuration.artwork,
+                             transport, 0, candidate.warnings);
+            }, request->replacement_folder ? SongSourceScope::configured_tracks : SongSourceScope::complete_folder);
+          } else {
+            id = songs.add_and_activate(candidate.source, std::move(candidate.audio),
+                                        candidate.timing, candidate.artwork, [&](Transport &transport) {
+              reply.describe(candidate.source, nullptr, candidate.timing, candidate.artwork,
+                             transport, 0, candidate.warnings);
+            });
+          }
+          reply.info.entry_id = id;
+          if (!pending_warnings.empty()) {
+            auto node = pending_warnings.extract(0);
+            node.key() = id;
+            entry_warnings.insert(std::move(node));
+          }
         }
         result = &reply.result;
       } catch (const AbletonSetSelectionRequired &selection) {
@@ -464,6 +631,27 @@ bool ps_backend_inspect(PSBackend *backend, PSLoadCompletion completion, void *c
     auto request = std::make_unique<Request>();
     request->inspect = true;
     request->completion = completion;
+    request->context = context;
+    return backend->submit(std::move(request));
+  } catch (...) { return false; }
+}
+
+bool ps_backend_set_request(PSBackend *backend, PSSetCommand command, uint64_t entry_id,
+                            size_t position, PSSetCompletion completion, void *context) {
+  if (!backend || !completion) return false;
+  switch (command) {
+  case PSSetCommandInspect:
+  case PSSetCommandActivate:
+  case PSSetCommandMove:
+  case PSSetCommandRemove: break;
+  default: return false;
+  }
+  try {
+    auto request = std::make_unique<Request>();
+    request->set_command = command;
+    request->entry_id = entry_id;
+    request->position = position;
+    request->set_completion = completion;
     request->context = context;
     return backend->submit(std::move(request));
   } catch (...) { return false; }

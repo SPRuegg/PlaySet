@@ -9,6 +9,7 @@ struct LoadedTrack: Sendable {
 }
 
 struct LoadedSong: Sendable {
+    let entryID: UInt64
     let source: URL
     let configuredName: String?
     let key: String?
@@ -22,15 +23,10 @@ struct LoadedSong: Sendable {
     let timeSignatureCount: Int
     let sectionCount: Int
 
-    var name: String {
-        if let configuredName { return configuredName }
-        if ["als", "plsong"].contains(source.pathExtension.lowercased()) {
-            return source.deletingPathExtension().lastPathComponent
-        }
-        return source.lastPathComponent
-    }
+    var name: String { songDisplayName(source: source, configuredName: configuredName) }
 
     init(_ song: PSSongInfo) {
+        entryID = song.entry_id
         source = URL(fileURLWithPath: String(cString: song.source))
         configuredName = song.name.map { String(cString: $0) }
         key = song.key.map { String(cString: $0) }
@@ -47,6 +43,14 @@ struct LoadedSong: Sendable {
         timeSignatureCount = song.time_signature_count
         sectionCount = song.section_count
     }
+}
+
+func songDisplayName(source: URL, configuredName: String?) -> String {
+    if let configuredName { return configuredName }
+    if ["als", "plsong"].contains(source.pathExtension.lowercased()) {
+        return source.deletingPathExtension().lastPathComponent
+    }
+    return source.lastPathComponent
 }
 
 enum SongOpenResult: Sendable {
@@ -358,6 +362,37 @@ final class SongBackend: Sendable {
             if !accepted {
                 context.release()
                 continuation.resume(returning: .failed("The relink request could not be started. Please try again."))
+            }
+        }
+        await requests.release()
+        return result
+    }
+
+    func setEntries() async -> SetResult {
+        await setRequest(PSSetCommandInspect)
+    }
+
+    func activateEntry(_ id: UInt64) async -> SetResult {
+        await setRequest(PSSetCommandActivate, entryID: id)
+    }
+
+    func moveEntry(_ id: UInt64, to position: Int) async -> SetResult {
+        guard position >= 0 else { return .failed("The set position is outside the song order.") }
+        return await setRequest(PSSetCommandMove, entryID: id, position: position)
+    }
+
+    func removeEntry(_ id: UInt64) async -> SetResult {
+        await setRequest(PSSetCommandRemove, entryID: id)
+    }
+
+    private func setRequest(_ command: PSSetCommand, entryID: UInt64 = 0, position: Int = 0) async -> SetResult {
+        await requests.acquire()
+        let result: SetResult = await withCheckedContinuation { continuation in
+            let context = Unmanaged.passRetained(SetRequestCompletion(continuation))
+            if !ps_backend_set_request(native.value, command, entryID, position,
+                                       finishSetRequest, context.toOpaque()) {
+                context.release()
+                continuation.resume(returning: .failed("The set request could not be started. Please try again."))
             }
         }
         await requests.release()

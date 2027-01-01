@@ -20,6 +20,8 @@ struct SongOpenAlert: Identifiable {
 final class SongWorkspace {
     private let backend = SongBackend()
     private(set) var song: LoadedSong?
+    private(set) var entries: [SetEntrySummary] = []
+
     private(set) var songGeneration = UUID()
     private(set) var trackVolumes: [Double] = []
     private(set) var masterVolume = 1.0
@@ -35,6 +37,7 @@ final class SongWorkspace {
     @ObservationIgnored private var pendingTargets: [VolumeTarget] = []
     @ObservationIgnored private var volumeWriter: Task<Void, Never>?
     private(set) var isLoading = false
+    private(set) var isReorderingSet = false
     private(set) var loadingMessage = "Opening song…"
     private var isPicking = false
     private var isControlling = false
@@ -47,9 +50,13 @@ final class SongWorkspace {
     var selection: LiveSetChoice?
     var alert: SongOpenAlert?
 
+    var activeEntryID: UInt64? { song?.entryID }
+
     var canOpen: Bool {
-        !isLoading && !isPicking && !isControlling && selection == nil && alert == nil
+        !isLoading && !isReorderingSet && !isPicking && !isControlling && selection == nil && alert == nil
     }
+
+    var canChangeSong: Bool { canOpen && playback.status != .playing }
 
     var canAdjustVolumes: Bool { song != nil && !isLoading }
     var canAdjustTrackMixer: Bool { song != nil && !isLoading && !isChangingTrackMixer }
@@ -129,9 +136,12 @@ final class SongWorkspace {
             guard let self else { return }
             defer { self.volumeWriter = nil }
             while !self.pendingTargets.isEmpty {
+                guard generation == self.songGeneration else { return }
                 let target = self.pendingTargets.removeFirst()
                 guard let requested = self.pendingLevels.removeValue(forKey: target) else { continue }
-                switch await backend.setVolume(target, to: requested) {
+                let result = await backend.setVolume(target, to: requested)
+                guard generation == self.songGeneration else { return }
+                switch result {
                 case let .applied(level):
                     switch target {
                     case let .track(id): self.acceptedTrackVolumes[id] = level
@@ -235,6 +245,7 @@ final class SongWorkspace {
 
     private func control(_ command: PlaybackCommand) {
         guard let backend else { return }
+        let generation = songGeneration
         isControlling = true
         clearSignalDisplay()
         let previous = suspendMonitoring()
@@ -252,6 +263,7 @@ final class SongWorkspace {
             else { signals = nil }
             guard let self else { return }
             self.isControlling = false
+            guard generation == self.songGeneration else { return }
             if self.receivePlayback(result), let signals, self.receiveSignals(signals) {
                 self.monitorPlayback()
             }
@@ -259,7 +271,7 @@ final class SongWorkspace {
     }
 
     func openSong() {
-        guard canOpen else { return }
+        guard canChangeSong else { return }
         let panel = NSOpenPanel()
         panel.title = "Open Song"
         panel.prompt = "Open"
@@ -333,6 +345,97 @@ final class SongWorkspace {
         }
     }
 
+    func activateEntry(_ id: UInt64) {
+        guard canChangeSong, id != activeEntryID, let backend else { return }
+        guard entries.contains(where: { $0.id == id }) else {
+            alert = SongOpenAlert(title: "Couldn’t Switch Song", message: "That song is no longer in the set.")
+            return
+        }
+        let generation = songGeneration
+        let pending = beginSongChange(progress: "Switching song…")
+        Task { [weak self] in
+            for task in pending { await task.value }
+            let result = await backend.activateEntry(id)
+            guard let self, generation == self.songGeneration else { return }
+            self.isLoading = false
+            switch result {
+            case let .updated(snapshot): self.displaySet(snapshot)
+            case let .failed(message):
+                self.alert = SongOpenAlert(title: "Couldn’t Switch Song", message: message)
+            }
+            self.monitorPlayback()
+        }
+    }
+
+    @discardableResult
+    func moveEntry(_ id: UInt64, to position: Int) async -> Bool {
+        guard canOpen, let backend else { return false }
+        guard let current = entries.firstIndex(where: { $0.id == id }), entries.indices.contains(position) else {
+            alert = SongOpenAlert(title: "Couldn’t Reorder Songs",
+                                  message: "That song or position is no longer available.")
+            return false
+        }
+        guard current != position else { return true }
+        isReorderingSet = true
+        defer { isReorderingSet = false }
+        switch await backend.moveEntry(id, to: position) {
+        case let .updated(snapshot):
+            displaySet(snapshot)
+            return true
+        case let .failed(message):
+            alert = SongOpenAlert(title: "Couldn’t Reorder Songs", message: message)
+            return false
+        }
+    }
+
+    private func beginSongChange(progress: String) -> [Task<Void, Never>] {
+        loadingMessage = progress
+        isLoading = true
+        clearSignalDisplay()
+        let previous = suspendMonitoring()
+        return [previous, volumeWriter, mixerWriter, masterMuteWriter].compactMap { $0 }
+    }
+
+    private func displaySet(_ snapshot: SetSnapshot) {
+        entries = snapshot.entries
+        guard activeEntryID != snapshot.activeEntryID else { return }
+        displaySong(snapshot.song, playback: snapshot.playback)
+    }
+
+    private func displaySong(_ song: LoadedSong?, playback: PlaybackState) {
+        self.song = song
+        self.playback = playback
+        pendingLevels.removeAll()
+        pendingTargets.removeAll()
+        trackMixerStates = song?.tracks.map {
+            TrackMixerState(id: $0.id, muted: $0.muted, solo: $0.solo)
+        } ?? []
+        trackVolumes = song?.tracks.map(\.volume) ?? []
+        acceptedTrackVolumes = trackVolumes
+        masterVolume = song?.masterVolume ?? 1
+        acceptedMasterVolume = masterVolume
+        masterMuted = song?.masterMuted ?? false
+        lastClippedSamples = 0
+        clearSignalDisplay()
+        songGeneration = UUID()
+    }
+
+    private func displayOpenedSong(_ song: LoadedSong, setResult: SetResult) {
+        switch setResult {
+        case let .updated(snapshot): displaySet(snapshot)
+        case let .failed(message):
+            if !entries.contains(where: { $0.id == song.entryID }) {
+                entries.append(SetEntrySummary(loadedSong: song))
+            }
+            var stopped = PlaybackState()
+            stopped.hasSong = true
+            stopped.duration = song.duration
+            displaySong(song, playback: stopped)
+            alert = SongOpenAlert(title: "Couldn’t Refresh Set",
+                message: "The song opened, but some set details could not be refreshed.\n\n" + message)
+        }
+    }
+
     private func loadSong(
         sources: [URL] = [], progress: String = "Opening song…", failureTitle: String = "Couldn’t Open Song",
         request: @escaping @Sendable (SongBackend) async -> SongOpenResult
@@ -343,39 +446,20 @@ final class SongWorkspace {
                                  message: "The song loading backend could not be started. Restart PlaySet and try again.")
             return
         }
-        loadingMessage = progress
-        isLoading = true
-        clearSignalDisplay()
-        let previous = suspendMonitoring()
-        let pendingVolumes = volumeWriter
-        let pendingMixer = mixerWriter
-        let pendingMasterMute = masterMuteWriter
+        let generation = songGeneration
+        let pending = beginSongChange(progress: progress)
         Task { [weak self] in
-            await previous?.value
-            await pendingVolumes?.value
-            await pendingMixer?.value
-            await pendingMasterMute?.value
+            for task in pending { await task.value }
             let result = await request(backend)
-            guard let self else { return }
+            let setResult: SetResult?
+            if case .loaded = result { setResult = await backend.setEntries() }
+            else { setResult = nil }
+            guard let self, generation == self.songGeneration else { return }
             self.isLoading = false
             switch result {
             case let .loaded(song, warnings):
-                self.song = song
-                self.lastClippedSamples = 0
-                self.clearSignalDisplay()
-                self.trackMixerStates = song.tracks.map {
-                    TrackMixerState(id: $0.id, muted: $0.muted, solo: $0.solo)
-                }
-                self.trackVolumes = song.tracks.map(\.volume)
-                self.acceptedTrackVolumes = self.trackVolumes
-                self.masterVolume = song.masterVolume
-                self.masterMuted = song.masterMuted
-                self.acceptedMasterVolume = song.masterVolume
-                self.songGeneration = UUID()
-                self.playback = PlaybackState()
-                self.playback.hasSong = true
-                self.playback.duration = song.duration
-                if !warnings.isEmpty {
+                if let setResult { self.displayOpenedSong(song, setResult: setResult) }
+                if !warnings.isEmpty, self.alert == nil {
                     self.alert = SongOpenAlert(title: "Song Opened with Warnings",
                                                message: warnings.joined(separator: "\n"))
                 }

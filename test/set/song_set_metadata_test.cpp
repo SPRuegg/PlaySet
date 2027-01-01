@@ -16,6 +16,10 @@ namespace {
 using namespace playset;
 using namespace playset::test;
 
+const SongConfiguration &saved_song(const SetEntry &entry) {
+  return std::get<SongConfiguration>(entry.configuration);
+}
+
 void require(bool condition, const char *message) {
   if (!condition) throw std::runtime_error(message);
 }
@@ -55,7 +59,7 @@ SongConfiguration capture(PreparedSong audio, SongConfigurationTiming timing = {
 }
 
 void same(const SetEntry &entry, const SongConfiguration &expected) {
-  require(serialize_song_configuration(entry.configuration) == serialize_song_configuration(expected),
+  require(serialize_song_configuration(saved_song(entry)) == serialize_song_configuration(expected),
           "An entry changed song identities, source associations, timing, artwork, or mixer settings");
 }
 
@@ -66,6 +70,39 @@ SongConfigurationTiming timing() {
   value.sections = {{"section-42", "Verse", 0, 0.5}, {"section-7", "Chorus", 0.5, 1},
                      {"section-19", "Verse", 1, 2}};
   return value;
+}
+
+void audio_metadata() {
+  TempFolder folder;
+  write_pcm_wav(folder.path / "Bass.wav", 8000, 1, 16, 16000);
+  auto supplied = timing();
+  auto artwork = make_song_artwork(folder.path / "Album.png", 32, 16);
+  const auto original_png = artwork.png;
+  SongSet set(output);
+  const auto first = set.add_and_activate(folder.path, prepare_stems(folder.path), supplied, artwork);
+  supplied.tempo_map->front().bpm = 80;
+  supplied.sections->front().name = "Different Verse";
+  artwork.png.clear();
+  std::filesystem::remove(folder.path / "Album.png");
+  const auto second = set.add_and_activate(folder.path, prepare_stems(folder.path), supplied);
+  const auto &retained = std::get<SetAudioConfiguration>(set.entry(first).configuration);
+  const auto &other = std::get<SetAudioConfiguration>(set.entry(second).configuration);
+  const auto restored = restore_song_timing(retained.timing);
+  require(restored && restored->tempo_map.front().bpm == 120 &&
+              restored->tempo_map.front().interpolation_to_next == TempoInterpolation::linear &&
+              restored->time_signatures[1].numerator == 7 && restored->sections.size() == 3 &&
+              restored->sections[0].id == "section-42" && restored->sections[2].name == "Verse" &&
+              retained.artwork && retained.artwork->png == original_png &&
+              other.timing.tempo_map->front().bpm == 80 && !other.artwork,
+          "Audio entries shared metadata or lost imported timing and owned artwork");
+  set.move(first, 1);
+  set.activate(first);
+  require(std::get<SetAudioConfiguration>(set.entry(first).configuration).artwork->png == original_png,
+          "Switching an audio entry discarded its artwork");
+  const auto empty = set.add_and_activate(folder.path, prepare_stems(folder.path));
+  const auto &absent = std::get<SetAudioConfiguration>(set.entry(empty).configuration);
+  require(!restore_song_timing(absent.timing) && !absent.artwork,
+          "An audio entry inherited another entry's optional metadata");
 }
 
 void retention() {
@@ -127,9 +164,9 @@ void retention() {
     const auto id = set.add(folder.path, plain);
     set.activate(id);
     same(set.entry(id), plain);
-    const auto restored = restore_song_timing(set.entry(id).configuration.timing);
-    require(!set.entry(id).configuration.name && !set.entry(id).configuration.key &&
-                !set.entry(id).configuration.artwork &&
+    const auto restored = restore_song_timing(saved_song(set.entry(id)).timing);
+    require(!saved_song(set.entry(id)).name && !saved_song(set.entry(id)).key &&
+                !saved_song(set.entry(id)).artwork &&
                 (!restored || (restored->tempo_map.empty() && restored->time_signatures.empty() &&
                                restored->sections.empty())),
             "A song without metadata inherited another entry's information");
@@ -227,7 +264,7 @@ void imported() {
                 set.transport()->snapshot().position_seconds == 0 && set.transport()->stems().size() == 1,
             "Imported entries did not restore their captured source selection stopped");
   }
-  require(!set.entry(set_id).configuration.artwork && set.entry(saved_id).configuration.artwork,
+  require(!saved_song(set.entry(set_id)).artwork && saved_song(set.entry(saved_id)).artwork,
           "Artwork leaked between direct and project imports");
 }
 
@@ -290,7 +327,8 @@ int main(int argc, char **argv) {
   try {
     if (argc < 2) throw std::runtime_error("Expected a set metadata test case");
     const std::string_view test = argv[1];
-    if (test == "retention") retention();
+    if (test == "audio") audio_metadata();
+    else if (test == "retention") retention();
     else if (test == "sources") sources();
     else if (test == "imported") imported();
     else if (test == "failures") failures();
