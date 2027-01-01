@@ -36,6 +36,12 @@ An unknown entry ID throws `std::out_of_range`. Saved-configuration source verif
 
 Retaining the outgoing mixer settings does not reread or fingerprint its source files. If those files have moved since the song was loaded, you can still switch to another valid entry. Returning to the unavailable entry requires its sources to be readable and pass the appropriate checks again.
 
+## Preparing a result before switching
+
+If you need to build a result that describes the replacement, you can supply a `BeforeActivation` callback to `activate()` or either `add_and_activate()` overload. You receive the prepared replacement transport while the current entry is still active. This lets you copy track names, settings, and other result data before committing the switch.
+
+If your callback throws, the replacement is released and the current set and playback stay unchanged. Selecting the already active entry does not call the callback, since no replacement is prepared. Use the callback only to inspect the candidate and prepare your result; do not start playback, change the transport, or call back into the set from it. The callback runs on the same control thread and is not retained after the operation.
+
 ## Playback ownership
 
 The set owns one active transport. Inactive entries keep their configuration values without keeping their audio buffered. Preparing a switch temporarily holds the current and replacement playback resources together, allowing a failed switch to leave the current song alone. After success, the previous transport and its resources are released before `activate()` returns.

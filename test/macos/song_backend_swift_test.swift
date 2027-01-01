@@ -76,9 +76,98 @@ private func copiedSignalReadings() throws {
                 "Copied signals lost measurement timing or clipping counts.")
 }
 
+private func copiedSetEntries() throws {
+    var pixels: [UInt8] = [1, 2, 3]
+    func copy(metadata: Bool) -> SetSnapshot {
+        "/Music/Fallback.plsong".withCString { source in
+            "Supplied Song Ω".withCString { name in
+                "D♭ major".withCString { key in
+                    pixels.withUnsafeBufferPointer { artwork in
+                        var entry = PSSetEntryInfo()
+                        entry.id = UInt64.max
+                        entry.source = source
+                        entry.name = metadata ? name : nil
+                        entry.key = metadata ? key : nil
+                        entry.has_initial_tempo = metadata
+                        entry.initial_tempo = 120
+                        entry.artwork_png = metadata ? artwork.baseAddress : nil
+                        entry.artwork_size = metadata ? artwork.count : 0
+                        return withUnsafePointer(to: &entry) { pointer in
+                            var result = PSSetResult()
+                            result.success = true
+                            result.entries = pointer
+                            result.entry_count = 1
+                            result.active_entry_id = metadata ? UInt64.max : 0
+                            return SetSnapshot(result)
+                        }
+                    }
+                }
+            }
+        }
+    }
+    let supplied = copy(metadata: true)
+    let absent = copy(metadata: false)
+    pixels[0] = 0
+    try require(supplied.activeEntryID == UInt64.max && supplied.entries[0].id == UInt64.max &&
+                supplied.entries[0].configuredName == "Supplied Song Ω" &&
+                supplied.entries[0].name == "Supplied Song Ω" && supplied.entries[0].key == "D♭ major" &&
+                supplied.entries[0].initialTempo == 120 && supplied.entries[0].artwork == Data([1, 2, 3]),
+                "Set summaries did not copy identities, optional metadata, or artwork before callback storage changed.")
+    try require(absent.activeEntryID == nil && absent.entries[0].name == "Fallback" &&
+                absent.entries[0].configuredName == nil && absent.entries[0].key == nil &&
+                absent.entries[0].initialTempo == nil && absent.entries[0].artwork == nil,
+                "Missing entry metadata was invented or the source fallback changed.")
+}
+
+private func setEntryRequests(source: URL) async throws {
+    guard let backend = SongBackend(), case let .updated(empty) = await backend.setEntries() else {
+        throw CheckFailure(message: "Could not inspect a new set backend.")
+    }
+    try require(empty.entries.isEmpty && empty.activeEntryID == nil && empty.song == nil && !empty.playback.hasSong,
+                "A new set bridge invented an active song.")
+    guard case let .loaded(first, _) = await backend.load([source]),
+          case .applied = await backend.setVolume(.track(0), to: 0.25),
+          case let .loaded(second, _) = await backend.load([source]),
+          case let .updated(entries) = await backend.setEntries() else {
+        throw CheckFailure(message: "Could not append independent songs through Swift.")
+    }
+    try require(first.entryID != second.entryID && first.entryID != 0 &&
+                entries.entries.map(\.id) == [first.entryID, second.entryID] &&
+                entries.activeEntryID == second.entryID && entries.song?.entryID == second.entryID &&
+                second.tracks[0].volume == 1,
+                "Swift lost entry order, active identity, or independent defaults.")
+    guard case let .updated(selected) = await backend.activateEntry(first.entryID),
+          case let .updated(moved) = await backend.moveEntry(first.entryID, to: 1) else {
+        throw CheckFailure(message: "Swift could not activate or move an entry.")
+    }
+    try require(selected.song?.tracks[0].volume == 0.25 && selected.playback.status == .stopped &&
+                selected.playback.position == 0 && moved.entries.map(\.id) == [second.entryID, first.entryID] &&
+                moved.activeEntryID == first.entryID,
+                "Swift switching lost settings or moving returned the wrong final order.")
+    guard case .failed = await backend.moveEntry(first.entryID, to: -1),
+          case .failed = await backend.activateEntry(0),
+          case .updated = await backend.playback(.play),
+          case .failed = await backend.removeEntry(first.entryID),
+          case .updated = await backend.playback(.pause),
+          case .failed = await backend.removeEntry(first.entryID),
+          case .updated = await backend.playback(.stop),
+          case let .updated(removed) = await backend.removeEntry(first.entryID) else {
+        throw CheckFailure(message: "Swift did not enforce set failure and active-removal rules.")
+    }
+    try require(removed.entries.map(\.id) == [second.entryID] && removed.activeEntryID == nil &&
+                removed.song == nil && !removed.playback.hasSong,
+                "Removing an active entry left or invented an active song.")
+    guard case let .updated(restored) = await backend.activateEntry(second.entryID) else {
+        throw CheckFailure(message: "Swift could not reactivate the remaining entry.")
+    }
+    try require(restored.song?.tracks[0].volume == 1 && restored.playback.status == .stopped,
+                "The remaining occurrence inherited another entry's mixer edits.")
+}
+
 @main
 struct SongBackendChecks {
     static func main() async throws {
+        try copiedSetEntries()
         try copiedSongMetadata()
         try copiedSignalReadings()
         let sourceFailure = "Saved stems unavailable".withCString { message in
@@ -96,6 +185,7 @@ struct SongBackendChecks {
         }
         let source = URL(fileURLWithPath: CommandLine.arguments[1])
             .appendingPathComponent("fingerprint/tone.wav")
+        try await setEntryRequests(source: source)
         guard case let .updated(empty) = await backend.signalLevels() else {
             throw CheckFailure(message: "Empty signal inspection failed.")
         }

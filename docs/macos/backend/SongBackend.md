@@ -1,6 +1,6 @@
 # SongBackend
 
-The native song backend gives Swift a small C interface to the existing C++ loaders. You can open a song without running file access, fingerprint verification, or playback preparation on the UI thread.
+The native song backend gives Swift a small C interface to the existing C++ loaders and shared song set. You can open a song without running file access, fingerprint verification, or playback preparation on the UI thread.
 
 ## Creating a backend
 
@@ -10,7 +10,7 @@ Declared in `src/macos/backend/song_backend.h`:
 PSBackend *backend = ps_backend_create();
 ```
 
-The backend starts one worker thread and begins without a loaded song. If it cannot be created, you receive a null pointer. Keep the backend alive while you use its song and while requests are outstanding.
+The backend starts one worker thread with an empty set and no loaded song. If it cannot be created, you receive a null pointer. Keep the backend alive while you use its song and while requests are outstanding.
 
 The worker owns playback throughout its lifetime. Opening, inspecting, controlling, replacing, and releasing a transport all happen on that same thread. Audio rendering still uses the playback backend's own buffering and output implementation.
 
@@ -28,13 +28,13 @@ The existing loaders enforce format, sample rate, channel, frame count, and trac
 
 Paths are copied before the function returns, so you can release your input strings afterward. The function returns `true` when it accepts the request. It returns `false` for invalid API arguments, an overlapping request, shutdown, or a failure to copy or enqueue the request. A rejected request does not invoke your callback.
 
-An accepted request invokes your completion callback exactly once on the worker. The result distinguishes a loaded song, a required selection, a need to relink saved stems, and a loading failure. Successful loads begin stopped at position zero, with no call to Play.
+An accepted request invokes your completion callback exactly once on the worker. The result distinguishes a loaded song, a required selection, a need to relink saved stems, and a loading failure. Each successful Open adds a separate set entry and activates it stopped at position zero, with no call to Play. Existing entries stay in their order, including earlier occurrences of the same song. A failed load or a request for another selection adds no entry.
 
 ## Relinking a saved song
 
 If a valid saved configuration cannot verify its stem folder or files, Open returns `PSLoadStatusRelinkRequired` with an explanation. In Swift, you receive `.relinkRequired`. You can ask for a replacement folder and retry using the same saved song file. Missing folders, renamed or missing files, invalid audio, and fingerprint mismatches use this result. An invalid song document or output setup failure remains an ordinary failure, since selecting another stem folder would not resolve it.
 
-Use `ps_backend_relink()` with a `.plsong` file and a replacement stem folder when the original folder has moved or is unavailable. You can make this request before loading any song, or use it to replace the one already loaded:
+Use `ps_backend_relink()` with a `.plsong` file and a replacement stem folder when the original folder has moved or is unavailable. You can make this request before loading any song, or use it while another entry is already loaded:
 
 ```cpp
 ps_backend_relink(backend, saved_file, replacement_folder, completion, context);
@@ -42,9 +42,9 @@ ps_backend_relink(backend, saved_file, replacement_folder, completion, context);
 
 The backend copies both paths before returning and checks the replacement on its owning worker. Musical tracks are matched by their fingerprints, so filenames can change. Matching filenames help distinguish duplicate stems; unresolved assignments are rejected. Click and Guide are identified separately and must contain valid replacement audio. See [Song configuration relinking](../../songs/SongConfigurationRelink.md) for the full matching rules.
 
-You receive the same `PSLoadResult` as Open. Success gives you the renamed tracks in their saved order, with their restored volume, mute, solo, and master settings. Playback starts stopped at the beginning, and the source in the summary remains the saved song file. The backend keeps the updated configuration alongside its transport, including the persistent IDs and replacement locations.
+You receive the same `PSLoadResult` as Open. Success gives you the renamed tracks in their saved order, with their restored volume, mute, solo, and master settings. Playback starts stopped at the beginning, and the source in the summary remains the saved song file. The backend adds and activates a new set entry with the updated configuration, including the persistent IDs and replacement locations. Earlier entries stay in the set with their own settings.
 
-A failed request leaves your current song and settings unchanged. Playback can continue while the replacement is checked; a successful request adopts the saved settings and stops at the beginning. Finish any pending mixer changes before replacing a song so they cannot reach the replacement.
+A failed request leaves your current set, song, and settings unchanged. Playback can continue while the replacement is checked; a successful request adopts the saved settings and stops at the beginning. Finish any pending mixer changes before replacing a song so they cannot reach the replacement.
 
 Relinking does not write to the saved file. The updated locations stay in the backend's in-memory configuration. Opening the file again still uses its on-disk locations until you explicitly save an updated configuration.
 
@@ -62,17 +62,50 @@ The project is inspected again before importing, and the selected set must still
 
 `PSLoadResult` and every pointer reachable from it are valid only during the callback. Copy any strings, arrays, or PNG bytes you want to keep. Do not retain the result pointer or free its fields.
 
-The song summary includes its source, ordered tracks and their settings, duration, sample rate, master settings, stopped state, optional song name and key, optional PNG artwork, and timing counts. Warnings are returned separately from errors. The backend also retains the complete imported timing, artwork, and any restored configuration with the loaded transport.
+The song summary includes its set entry ID, source, ordered tracks and their settings, duration, sample rate, master settings, stopped state, optional song name and key, optional PNG artwork, and timing counts. Warnings are returned separately from errors. The set retains imported tempo maps, time-signature changes, sections, artwork, and any restored configuration with the appropriate entry.
 
 `PSSongInfo.name` and `PSSongInfo.key` contain the supplied configuration values, or null when absent. Copy their UTF-8 text during the callback, just like the other strings. The source path remains separate; opening or relinking does not substitute a filename or replacement folder name for the saved label. Stem collections and imports without supplied labels report both values as absent.
 
 In Swift, `LoadedSong.configuredName` and `LoadedSong.key` are independent optional strings copied from the native summary. You can keep them after the callback finishes. `LoadedSong.name` is a display convenience: it uses the configured name when one exists, otherwise it keeps the existing source filename or folder fallback. That fallback does not become stored metadata, and a missing key stays missing.
 
-Use `ps_backend_inspect()` when you need another summary of the current song. It uses the same callback rules and returns `PSLoadStatusEmpty` before a song has loaded.
+Use `ps_backend_inspect()` when you need another summary of the current song. It uses the same callback rules and returns `PSLoadStatusEmpty` when no entry is active, including after you remove the active entry.
 
 Your callback must return without throwing. Copy its result and dispatch UI updates to the main thread. Do not destroy the backend from a callback, because destruction waits for that worker to finish. Your callback context must remain alive until the callback returns.
 
 In Swift, use a `nonisolated` callback for this worker entry point. A closure inherited from `MainActor` cannot run directly on the backend thread; copy the result first, then send those copied values to your main-actor state.
+
+## Managing set entries
+
+Use `ps_backend_set_request()` to inspect or change the set. Each successful result gives you the resulting order, the active entry ID, the active song summary when one exists, and its playback state. With an empty set, you receive an empty list and no active song. An active ID of zero means that no entry is selected; real entry IDs are nonzero.
+
+Choose the command you need:
+
+| Command | What you can do |
+| --- | --- |
+| `PSSetCommandInspect` | Read the current order and active song without changing them. |
+| `PSSetCommandActivate` | Switch to an entry using its ID. |
+| `PSSetCommandMove` | Move an entry to a zero-based final position. |
+| `PSSetCommandRemove` | Remove an entry from the in-memory set. |
+
+For example, this moves an entry to the beginning:
+
+```cpp
+ps_backend_set_request(backend, PSSetCommandMove, entry_id, 0, completion, context);
+```
+
+Each list entry includes its identity and source, along with any supplied name, key, initial tempo, and artwork. The source is the file or folder you opened; for an explicit audio selection, the display source is the first file's parent folder. The shared set separately keeps every selected file's full path and order, including selections across different folders.
+
+Missing labels, covers, and tempo stay absent. `has_initial_tempo` tells you whether `initial_tempo` is available; you do not need to invent a BPM for a stem-only song. The song summary's `entry_id` matches the active list entry. Repeated songs have separate entry IDs even when their sources and metadata match.
+
+Activating an entry retains the outgoing track and master settings, then restores the selected entry's own settings stopped at the beginning. Timing, sections, and artwork follow that entry too. Selecting the already active entry leaves its state, position, and live settings alone. Moving an entry changes its position in the order without interrupting playback.
+
+You can remove an inactive entry while another song plays. To remove the active entry, first Stop it; Pause or natural completion is not enough. Removing the stopped active entry releases playback and leaves no active song, even when other entries remain. It does not select a replacement or delete any source files.
+
+Unknown IDs, positions outside the order, unavailable sources, and failed preparation return `success = false` with an explanation. Your set and current playback stay unchanged. On failure, keep your existing displayed state rather than applying the empty fields of the failure result.
+
+These requests use the same worker, admission, and callback lifetime rules as loading. Copy every string, list, summary, and artwork buffer you want to keep before your callback returns. Finish mixer requests intended for one entry before activating another, so an earlier numeric track ID cannot reach the new song.
+
+In Swift, use `await backend.setEntries()`, `activateEntry(id)`, `moveEntry(id, to: position)`, or `removeEntry(id)`. Each returns `.updated(SetSnapshot)` or `.failed(message)` and waits its turn alongside other backend requests. `SetSnapshot` owns its copied summaries and optional active `LoadedSong`, so you can keep it after the callback. `SetEntrySummary.name` uses a supplied name when available and otherwise the source filename or folder name. That display fallback does not become stored metadata.
 
 ## Controlling playback
 
@@ -142,11 +175,11 @@ In Swift, `SongBackend.signalLevels()` waits its turn with the other backend req
 
 ## Preserving the current song
 
-A replacement is fully prepared, including its result summary, before the backend exchanges it for the current song. Missing files, invalid collections, fingerprint mismatches, selection requests, or failed preparation leave the previous song owned by the backend.
+A new entry or a switch is fully prepared, including its result summary, before the backend changes the active song. Failure while preparing that summary also leaves the set and playback alone. Missing files, invalid collections, fingerprint mismatches, selection requests, or failed preparation leave the previous song owned by the backend.
 
 Saved names, keys, tempo maps, time-signature changes, sections, and embedded artwork stay with the loaded song, including after relinking. The result summary reports timing counts and supplies the artwork bytes and dimensions just as it does for an imported song. You do not need the original cover file to reopen a saved configuration. Optional values stay absent when they were not saved.
 
-Opening a new song replaces the old labels, timing, and artwork too. Missing names and keys do not inherit the previous song's values, just as a song without artwork does not inherit its cover. Optional artwork failures leave the imported song usable.
+Opening a new song changes the active labels, timing, and artwork too. Earlier entries retain their own copies. Missing names and keys do not inherit the previous song's values, just as a song without artwork does not inherit its cover. Optional artwork failures leave the imported song usable.
 
 ## Releasing the backend
 
@@ -154,6 +187,6 @@ Opening a new song replaces the old labels, timing, and artwork too. Missing nam
 ps_backend_destroy(backend);
 ```
 
-Destruction waits for accepted work and its callback to finish, then releases playback on the worker before joining it. Avoid destroying the backend on the UI thread during a load; keep it alive for the application session and arrange shutdown after outstanding work completes. Do not submit requests concurrently with destruction.
+Destruction waits for accepted work and its callback to finish, then releases the set and playback on the worker before joining it. Avoid destroying the backend on the UI thread during a load; keep it alive for the application session and arrange shutdown after outstanding work completes. Do not submit requests concurrently with destruction.
 
 The application links `PlaySetBackend.dylib` from its own bundle's `Contents/Frameworks` directory. The console remains independently buildable when `PLAYSET_BUILD_MACOS_APP` is off.

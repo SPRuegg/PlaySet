@@ -36,6 +36,8 @@ You can add the same song again through this operation. It receives a separate e
 
 Like activation, this operation performs blocking preparation on the set's control thread. Saving the configuration remains a separate operation.
 
+Saved entries normally reopen only their configured tracks. If you are opening a saved file and need its usual complete-folder check, pass `SongSourceScope::complete_folder` as the final argument. Switching back to an existing entry still uses its recorded track list.
+
 ## Adding prepared audio
 
 You can also add audio that you have already opened through the loader or an importer:
@@ -121,6 +123,6 @@ Removing an unknown or already removed ID throws `std::out_of_range` without cha
 
 ## Ownership
 
-Use this API on one control thread, outside the audio callback. Entries own their paths and configuration values. Adding entries does not keep audio decoders or playback buffers open. The set lives in memory and does not write changes to disk.
+Use this API on one control thread, outside the audio callback. Entries own their paths and configuration values. Inactive entries do not keep audio decoders or playback buffers open. Calling `add()` alone does not prepare playback. The set lives in memory and does not write changes to disk.
 
 You can [activate an entry](SongSetPlayback.md) to give it playback resources. The set owns that transport and keeps its entry identity separate from its position in the song order. You cannot copy or move the set itself.

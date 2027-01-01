@@ -85,7 +85,7 @@ static_assert(std::is_nothrow_move_assignable_v<SetEntryConfiguration>);
 
 } // namespace
 
-void SongSet::activate(SetEntryId id) {
+void SongSet::activate(SetEntryId id, BeforeActivation before_activation) {
   if (active_id_ == id) return;
   const auto selected = std::find_if(entries_.begin(), entries_.end(),
                                     [id](const auto &entry) { return entry.id == id; });
@@ -99,22 +99,26 @@ void SongSet::activate(SetEntryId id) {
     return restore_entry(configuration, output_, smoothing_);
   }, selected->configuration);
 
+  if (before_activation) before_activation(*replacement);
   commit_activation(id, std::move(replacement), std::move(retained));
 }
 
-SetEntryId SongSet::add_and_activate(SetEntrySource source, SongConfiguration configuration) {
+SetEntryId SongSet::add_and_activate(SetEntrySource source, SongConfiguration configuration,
+                                     BeforeActivation before_activation, SongSourceScope scope) {
   validate_source(source);
   std::optional<SetEntryConfiguration> retained;
   if (transport_) retained = retain_mixer(entry(*active_id_).configuration, *transport_);
   auto replacement = restore_song_configuration(configuration, output_, smoothing_,
-                                                 SongSourceScope::configured_tracks);
+                                                 scope);
+  if (before_activation) before_activation(*replacement);
   const auto id = add(std::move(source), std::move(configuration));
   commit_activation(id, std::move(replacement), std::move(retained));
   return id;
 }
 
 SetEntryId SongSet::add_and_activate(SetEntrySource source, PreparedSong audio,
-                                     SongConfigurationTiming timing, std::optional<SongArtwork> artwork) {
+                                     SongConfigurationTiming timing, std::optional<SongArtwork> artwork,
+                                     BeforeActivation before_activation) {
   validate_source(source);
   detail::validate_song_configuration_timing(timing);
   if (artwork) validate_song_artwork(*artwork);
@@ -127,6 +131,7 @@ SetEntryId SongSet::add_and_activate(SetEntrySource source, PreparedSong audio,
   std::optional<SetEntryConfiguration> retained;
   if (transport_) retained = retain_mixer(entry(*active_id_).configuration, *transport_);
   auto replacement = std::make_unique<Transport>(std::move(audio), output_, smoothing_);
+  if (before_activation) before_activation(*replacement);
   verify_sources(versions);
   const auto id = append(std::move(source), std::move(configuration));
   commit_activation(id, std::move(replacement), std::move(retained));

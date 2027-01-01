@@ -410,6 +410,45 @@ void audio_failures() {
   require(added == saved_id + 1, "Failed audio additions consumed entry identities");
 }
 
+void result_preparation() {
+  Fixture fixture;
+  OutputCounts counts;
+  SongSet set(output_factory(counts));
+  const auto first = set.add_and_activate(fixture.folder.path, fixture.song);
+  const auto second = set.add(fixture.folder.path, fixture.song);
+  edit(*set.transport());
+  set.transport()->play();
+  set.transport()->seek(0.5);
+  auto *const original = set.transport();
+  const auto stored = serialize_song_configuration(saved_song(set.entry(first)));
+  unsigned preparations = 0;
+  const auto fail = [&](Transport &candidate) {
+    ++preparations;
+    require(&candidate != original && candidate.snapshot().status == TransportStatus::stopped &&
+                set.transport() == original && set.active_entry() == first,
+            "Result preparation happened after switching or before candidate playback was ready");
+    throw std::runtime_error("Result preparation failed");
+  };
+  rejects<std::runtime_error>([&] { set.activate(second, fail); });
+  rejects<std::runtime_error>([&] {
+    (void)set.add_and_activate(fixture.folder.path, fixture.song, fail);
+  });
+  rejects<std::runtime_error>([&] {
+    (void)set.add_and_activate(fixture.folder.path, prepare_stems(fixture.folder.path), {}, {}, fail);
+  });
+  require(preparations == 3 && set.entries().size() == 2 && set.transport() == original &&
+              set.active_entry() == first && counts.live == 1 &&
+              original->snapshot().status == TransportStatus::playing &&
+              original->snapshot().position_seconds == 0.5 &&
+              serialize_song_configuration(saved_song(set.entry(first))) == stored,
+          "A failed result preparation changed entries, active settings, or playback");
+  matches(*original, edited(fixture.song));
+  set.activate(first, fail);
+  require(preparations == 3, "Reselecting an active entry prepared another result");
+  const auto next = set.add_and_activate(fixture.folder.path, fixture.song);
+  require(next == second + 1, "Failed result preparation consumed entry identities");
+}
+
 void reselection() {
   for (const auto status : {TransportStatus::stopped, TransportStatus::playing,
                             TransportStatus::paused, TransportStatus::ended}) {
@@ -654,6 +693,7 @@ int main(int argc, char **argv) {
     else if (test == "add_failures") add_failures();
     else if (test == "audio_entries") audio_entries();
     else if (test == "audio_failures") audio_failures();
+    else if (test == "result_preparation") result_preparation();
     else if (test == "audio_compressed" && argc == 3) audio_entries(std::filesystem::path(argv[2]));
     else if (test == "reselection") reselection();
     else if (test == "switching") switching();

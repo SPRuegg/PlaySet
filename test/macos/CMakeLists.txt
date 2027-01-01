@@ -7,14 +7,14 @@ add_executable(native_song_backend_test song_backend_test.cpp
   playback_output.cpp)
 target_include_directories(native_song_backend_test PRIVATE
   "${PROJECT_SOURCE_DIR}/src/macos/backend" "${PROJECT_SOURCE_DIR}/test")
-target_link_libraries(native_song_backend_test PRIVATE PlaySet::Importing PlaySet::SongPlayback
+target_link_libraries(native_song_backend_test PRIVATE PlaySet::Importing PlaySet::Set
   PlaySet::SongCapture "${NATIVE_TEST_IMAGEIO}" "${NATIVE_TEST_COREGRAPHICS}" "${NATIVE_TEST_COREFOUNDATION}")
 set_target_properties(native_song_backend_test PROPERTIES
   CXX_EXTENSIONS OFF)
 target_compile_options(native_song_backend_test PRIVATE -Wall -Wextra -Wpedantic)
 add_dependencies(native_song_backend_test playset_test_fixtures)
 foreach(case IN ITEMS collections configuration metadata timing artwork relinking relink_failures projects admission playback volumes volume_failures
-    track_mixer track_mixer_failures master_mute signals)
+    track_mixer track_mixer_failures master_mute signals set_entries set_switching set_failures set_sources)
   add_test(NAME macos.song_backend_${case} COMMAND native_song_backend_test "${case}"
     "${PROJECT_BINARY_DIR}/test/fixtures")
   set_tests_properties(macos.song_backend_${case} PROPERTIES TIMEOUT 30)
@@ -25,7 +25,7 @@ add_library(native_swift_backend_support SHARED
   "${PROJECT_SOURCE_DIR}/src/macos/backend/song_backend.cpp" playback_output.cpp)
 target_include_directories(native_swift_backend_support PRIVATE
   "${PROJECT_SOURCE_DIR}/src/macos/backend")
-target_link_libraries(native_swift_backend_support PRIVATE PlaySet::Importing PlaySet::SongPlayback
+target_link_libraries(native_swift_backend_support PRIVATE PlaySet::Importing PlaySet::Set
   "${NATIVE_TEST_IMAGEIO}" "${NATIVE_TEST_COREGRAPHICS}" "${NATIVE_TEST_COREFOUNDATION}")
 set_target_properties(native_swift_backend_support PROPERTIES CXX_EXTENSIONS OFF)
 target_compile_options(native_swift_backend_support PRIVATE -Wall -Wextra -Wpedantic)
@@ -45,6 +45,7 @@ add_custom_command(OUTPUT "${NATIVE_SWIFT_TEST_BINARY}"
     "$<IF:$<CONFIG:Debug>,-Onone,-O>"
     -import-objc-header "${PROJECT_SOURCE_DIR}/src/macos/backend/song_backend.h"
     "${PROJECT_SOURCE_DIR}/src/macos/backend/SongBackend.swift"
+    "${PROJECT_SOURCE_DIR}/src/macos/backend/SetEntries.swift"
     "${PROJECT_SOURCE_DIR}/src/macos/backend/SignalReadings.swift"
     "${CMAKE_CURRENT_SOURCE_DIR}/song_backend_swift_test.swift"
     "$<TARGET_FILE:native_swift_backend_support>"
@@ -53,6 +54,7 @@ add_custom_command(OUTPUT "${NATIVE_SWIFT_TEST_BINARY}"
   DEPENDS native_swift_backend_support
     "${PROJECT_SOURCE_DIR}/src/macos/backend/song_backend.h"
     "${PROJECT_SOURCE_DIR}/src/macos/backend/SongBackend.swift"
+    "${PROJECT_SOURCE_DIR}/src/macos/backend/SetEntries.swift"
     "${PROJECT_SOURCE_DIR}/src/macos/backend/SignalReadings.swift"
     "${CMAKE_CURRENT_SOURCE_DIR}/song_backend_swift_test.swift"
   VERBATIM COMMAND_EXPAND_LISTS)
