@@ -20,6 +20,7 @@ struct SongOpenAlert: Identifiable {
 final class SongWorkspace {
     private let backend = SongBackend()
     private(set) var song: LoadedSong?
+    private(set) var waveformDrawing: WaveformDrawing?
     private(set) var entries: [SetEntrySummary] = []
 
     private(set) var songGeneration = UUID()
@@ -42,6 +43,7 @@ final class SongWorkspace {
     private var isPicking = false
     private var isControlling = false
     private(set) var playback = PlaybackState()
+    private(set) var playbackReceivedAt = ContinuousClock.now
     private(set) var signalReadings: SignalReadings?
     private(set) var outputClipping = false
     @ObservationIgnored private var lastClippedSamples: UInt64 = 0
@@ -211,6 +213,7 @@ final class SongWorkspace {
         switch result {
         case let .updated(readings):
             playback = readings.playback
+            playbackReceivedAt = .now
             if playback.status == .playing {
                 signalReadings = readings
                 let now = ContinuousClock.now
@@ -235,6 +238,7 @@ final class SongWorkspace {
         switch result {
         case let .updated(state):
             playback = state
+            playbackReceivedAt = .now
             return true
         case let .failed(message):
             clearSignalDisplay()
@@ -356,11 +360,15 @@ final class SongWorkspace {
         Task { [weak self] in
             for task in pending { await task.value }
             let result = await backend.activateEntry(id)
+            let drawing: WaveformDrawing?
+            if case let .updated(snapshot) = result, let song = snapshot.song {
+                drawing = await Self.prepareDrawing(song)
+            } else { drawing = nil }
             guard let self, generation == self.songGeneration else { return }
             self.isLoading = false
             switch result {
             case let .updated(snapshot):
-                self.displaySet(snapshot)
+                self.displaySet(snapshot, drawing: drawing)
                 if let message = snapshot.song?.waveform?.failureMessage {
                     self.alert = SongOpenAlert(title: "Waveform Unavailable", message: message)
                 }
@@ -400,15 +408,27 @@ final class SongWorkspace {
         return [previous, volumeWriter, mixerWriter, masterMuteWriter].compactMap { $0 }
     }
 
-    private func displaySet(_ snapshot: SetSnapshot) {
+    private func displaySet(_ snapshot: SetSnapshot, drawing: WaveformDrawing? = nil) {
         entries = snapshot.entries
         guard activeEntryID != snapshot.activeEntryID else { return }
-        displaySong(snapshot.song, playback: snapshot.playback)
+        displaySong(snapshot.song, playback: snapshot.playback, drawing: drawing)
     }
 
-    private func displaySong(_ song: LoadedSong?, playback: PlaybackState) {
+    private static func prepareDrawing(_ song: LoadedSong) async -> WaveformDrawing? {
+        guard case let .ready(waveform)? = song.waveform else { return nil }
+        let preparation = Task.detached(priority: .utility) { WaveformDrawing.prepare(waveform) }
+        return await withTaskCancellationHandler {
+            await preparation.value
+        } onCancel: {
+            preparation.cancel()
+        }
+    }
+
+    private func displaySong(_ song: LoadedSong?, playback: PlaybackState, drawing: WaveformDrawing?) {
         self.song = song
+        waveformDrawing = drawing
         self.playback = playback
+        playbackReceivedAt = .now
         pendingLevels.removeAll()
         pendingTargets.removeAll()
         trackMixerStates = song?.tracks.map {
@@ -424,11 +444,11 @@ final class SongWorkspace {
         songGeneration = UUID()
     }
 
-    private func displayOpenedSong(_ song: LoadedSong, setResult: SetResult) {
+    private func displayOpenedSong(_ song: LoadedSong, setResult: SetResult, drawing: WaveformDrawing?) {
         switch setResult {
         case let .updated(snapshot):
-            if let waveform = song.waveform { displaySet(snapshot.withWaveform(waveform)) }
-            else { displaySet(snapshot) }
+            if let waveform = song.waveform { displaySet(snapshot.withWaveform(waveform), drawing: drawing) }
+            else { displaySet(snapshot, drawing: drawing) }
         case let .failed(message):
             if !entries.contains(where: { $0.id == song.entryID }) {
                 entries.append(SetEntrySummary(loadedSong: song))
@@ -436,7 +456,7 @@ final class SongWorkspace {
             var stopped = PlaybackState()
             stopped.hasSong = true
             stopped.duration = song.duration
-            displaySong(song, playback: stopped)
+            displaySong(song, playback: stopped, drawing: drawing)
             alert = SongOpenAlert(title: "Couldn’t Refresh Set",
                 message: "The song opened, but some set details could not be refreshed.\n\n" + message)
         }
@@ -458,13 +478,19 @@ final class SongWorkspace {
             for task in pending { await task.value }
             let result = await request(backend)
             let setResult: SetResult?
-            if case .loaded = result { setResult = await backend.setEntries() }
-            else { setResult = nil }
+            let drawing: WaveformDrawing?
+            if case let .loaded(song, _) = result {
+                drawing = await Self.prepareDrawing(song)
+                setResult = await backend.setEntries()
+            } else {
+                drawing = nil
+                setResult = nil
+            }
             guard let self, generation == self.songGeneration else { return }
             self.isLoading = false
             switch result {
             case let .loaded(song, warnings):
-                if let setResult { self.displayOpenedSong(song, setResult: setResult) }
+                if let setResult { self.displayOpenedSong(song, setResult: setResult, drawing: drawing) }
                 let messages = warnings + [song.waveform?.failureMessage].compactMap { $0 }
                 if !messages.isEmpty, self.alert == nil {
                     self.alert = SongOpenAlert(title: "Song Opened with Warnings",
