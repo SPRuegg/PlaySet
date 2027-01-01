@@ -5,6 +5,8 @@ endif()
 add_library(playset_audio STATIC
   loading/stem_loader.cpp
   loading/macos/stem_reader.cpp
+  waveform/waveform_overview.cpp
+  waveform/macos/waveform_source_version.cpp
   fingerprinting/stem_fingerprint.cpp
   fingerprinting/stem_collection.cpp
   fingerprinting/macos/m4a_packets.cpp
