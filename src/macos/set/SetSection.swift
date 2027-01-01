@@ -25,7 +25,7 @@ struct SetSection: View {
                         }
                         AddSongTile(onHoverStateChange: { setHoveredTile(.add, hovered: $0) },
                                     action: workspace.openSong)
-                            .disabled(!workspace.canOpen)
+                            .disabled(!workspace.canChangeSong)
                     }
                     .padding(.horizontal, Self.inset)
                     .padding(.top, Self.inset)
@@ -91,7 +91,7 @@ struct SetSection: View {
                         onHoverStateChange: { setHoveredTile(.song(entry.id), hovered: $0) }) {
             workspace.activateEntry(entry.id)
         }
-        .disabled(!workspace.canOpen)
+        .disabled(!workspace.canChangeSong)
         .id(entry.id)
         .overlay(alignment: .topLeading) {
             if reorder?.insertionSlot == index { insertionMarker.offset(x: -Self.spacing / 2) }
@@ -125,7 +125,7 @@ struct SetSection: View {
 
     private var pointerStyle: PointerStyle {
         if press?.mode == .reordering || canScroll && press?.mode == .scrolling { return .grabActive }
-        if hoveredTile != nil && workspace.canOpen { return .link }
+        if hoveredTile != nil && workspace.canChangeSong { return .link }
         return canScroll ? .grabIdle : .default
     }
 
@@ -169,6 +169,7 @@ struct SetSection: View {
                     guard current.target == released else { return }
                     switch current.target {
                     case let .song(id):
+                        guard workspace.canChangeSong else { return }
                         focusedEntry = id
                         workspace.activateEntry(id)
                     case .add: workspace.openSong()

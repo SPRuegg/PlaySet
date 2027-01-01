@@ -56,6 +56,8 @@ final class SongWorkspace {
         !isLoading && !isReorderingSet && !isPicking && !isControlling && selection == nil && alert == nil
     }
 
+    var canChangeSong: Bool { canOpen && playback.status != .playing }
+
     var canAdjustVolumes: Bool { song != nil && !isLoading }
     var canAdjustTrackMixer: Bool { song != nil && !isLoading && !isChangingTrackMixer }
     var canAdjustMasterMute: Bool { song != nil && !isLoading && !isChangingMasterMute }
@@ -269,7 +271,7 @@ final class SongWorkspace {
     }
 
     func openSong() {
-        guard canOpen else { return }
+        guard canChangeSong else { return }
         let panel = NSOpenPanel()
         panel.title = "Open Song"
         panel.prompt = "Open"
@@ -344,7 +346,7 @@ final class SongWorkspace {
     }
 
     func activateEntry(_ id: UInt64) {
-        guard canOpen, id != activeEntryID, let backend else { return }
+        guard canChangeSong, id != activeEntryID, let backend else { return }
         guard entries.contains(where: { $0.id == id }) else {
             alert = SongOpenAlert(title: "Couldn’t Switch Song", message: "That song is no longer in the set.")
             return
