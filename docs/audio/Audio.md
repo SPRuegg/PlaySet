@@ -38,3 +38,9 @@ The loading tests link directly to `PlaySet::Audio`, so they exercise the source
 Use [fingerprint_stem()](fingerprinting/StemFingerprint.md) when you want a versioned fingerprint for one source file. It samples short portions of WAV audio or encoded M4A packets with its own file resources, without starting playback or changing another reader's position.
 
 For several sources, use [fingerprint_stems() and verify_stems()](fingerprinting/StemCollection.md). They identify the included stems together, keep individual source associations, and exclude named click and guide references from collection identity.
+
+## Preparing a waveform
+
+Use [generate_waveform()](waveform/WaveformOverview.md) to prepare a compact overview of a song's source audio. It combines the supplied stems at original volume, without mixer settings or clipping, and keeps a bounded number of waveform buckets.
+
+The calculation opens independent readers and leaves playback alone. Run it on a background thread separate from playback commands and audio rendering. You can request cancellation when the overview is no longer needed.
