@@ -1,5 +1,5 @@
 #include "songs/configuration/song_configuration.hpp"
-#include "songs/song_configuration_artwork.hpp"
+#include "songs/artwork/song_configuration_artwork.hpp"
 #include "songs/files/song_file.hpp"
 #include "fixture_support.hpp"
 #include "importing/artwork_fixture.hpp"

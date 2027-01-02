@@ -2,7 +2,7 @@
 
 #include "audio/fingerprinting/stem_collection.hpp"
 #include "songs/timing/song_timing.hpp"
-#include "songs/song_artwork.hpp"
+#include "songs/artwork/song_artwork.hpp"
 
 #include <cstddef>
 #include <cstdint>

@@ -1,6 +1,6 @@
 #pragma once
 
-#include "songs/song_artwork.hpp"
+#include "songs/artwork/song_artwork.hpp"
 
 #include <CoreFoundation/CoreFoundation.h>
 #include <CoreGraphics/CoreGraphics.h>

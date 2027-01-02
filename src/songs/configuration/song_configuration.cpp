@@ -1,7 +1,7 @@
 #include "song_configuration.hpp"
 
 #include "song_configuration_validation.hpp"
-#include "songs/song_configuration_artwork.hpp"
+#include "songs/artwork/song_configuration_artwork.hpp"
 
 #include <nlohmann/json.hpp>
 

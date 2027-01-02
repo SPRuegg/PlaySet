@@ -14,8 +14,8 @@ find_library(SONG_COREGRAPHICS CoreGraphics REQUIRED)
 find_library(SONG_COREFOUNDATION CoreFoundation REQUIRED)
 
 add_library(playset_songs STATIC
-  song_configuration_artwork.cpp
-  macos/song_artwork_validation.cpp
+  artwork/song_configuration_artwork.cpp
+  artwork/macos/song_artwork_validation.cpp
   configuration/song_configuration.cpp
   configuration/song_configuration_reader.cpp
   configuration/song_configuration_validation.cpp

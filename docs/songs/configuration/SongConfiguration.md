@@ -150,7 +150,7 @@ For imported `SongTiming`, `capture_song_timing()` copies its nonempty tempo, ti
 
 ## Optional artwork
 
-Version `3` lets you keep a cover image inside the configuration. Set `artwork` to a [SongArtwork](../SongArtwork.md) containing the normalized PNG bytes and their matching dimensions. Leave it unset when the song has no cover.
+Version `3` lets you keep a cover image inside the configuration. Set `artwork` to a [SongArtwork](../artwork/SongArtwork.md) containing the normalized PNG bytes and their matching dimensions. Leave it unset when the song has no cover.
 
 The JSON representation has four required fields:
 
