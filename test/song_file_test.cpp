@@ -1,4 +1,4 @@
-#include "songs/song_file.hpp"
+#include "songs/files/song_file.hpp"
 #include "fixture_support.hpp"
 
 #include <sys/resource.h>

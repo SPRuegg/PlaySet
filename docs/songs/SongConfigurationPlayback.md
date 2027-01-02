@@ -19,7 +19,7 @@ Link your target to `PlaySet::SongPlayback`. This adapter connects the song form
 ## Loading a saved configuration
 
 ```cpp
-#include "songs/song_file.hpp"
+#include "songs/files/song_file.hpp"
 #include "songs/song_configuration_playback.hpp"
 
 const auto configuration = playset::read_song_configuration(file);

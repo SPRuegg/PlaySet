@@ -4,7 +4,7 @@
 
 You can turn a configuration into JSON with `serialize_song_configuration()` and read it back with `parse_song_configuration()`. Neither function reads audio, writes a file, or changes playback.
 
-To save or read a file on disk, use the [song file functions](../SongFile.md).
+To save or read a file on disk, use the [song file functions](../files/SongFile.md).
 
 To verify its stems and restore the mixer into stopped playback, use [restore_song_configuration()](../SongConfigurationPlayback.md).
 

@@ -1,5 +1,5 @@
 #include "fixture_support.hpp"
-#include "songs/song_file.hpp"
+#include "songs/files/song_file.hpp"
 
 #include <nlohmann/json.hpp>
 

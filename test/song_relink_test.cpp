@@ -1,6 +1,6 @@
 #include "fixture_support.hpp"
 #include "songs/song_configuration_relink.hpp"
-#include "songs/song_file.hpp"
+#include "songs/files/song_file.hpp"
 
 #include <fstream>
 #include <iostream>

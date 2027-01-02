@@ -39,7 +39,7 @@ save
 
 The successful Save As changes the destination used by later `save` commands. It keeps the same song and track IDs because you are writing the current configuration to another path. The earlier file stays as it was unless you choose that path again.
 
-Both commands replace an existing regular file at the chosen destination. They use the [safe saving API](../songs/SongFile.md), which writes a unique temporary file before replacing the destination.
+Both commands replace an existing regular file at the chosen destination. They use the [safe saving API](../songs/files/SongFile.md), which writes a unique temporary file before replacing the destination.
 
 If Save As fails, the previous successful destination stays selected. A failed first Save As leaves no destination selected. Errors go to the error stream, and the console keeps accepting commands.
 

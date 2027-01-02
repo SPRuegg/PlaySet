@@ -23,8 +23,8 @@ add_library(playset_songs STATIC
   song_configuration_timing_validation.cpp
   song_configuration_timing.cpp
   song_configuration_relink.cpp
-  song_file.cpp
-  macos/atomic_song_file.cpp
+  files/song_file.cpp
+  files/macos/atomic_song_file.cpp
 )
 add_library(PlaySet::Songs ALIAS playset_songs)
 target_link_libraries(playset_songs PUBLIC PlaySet::Audio PRIVATE nlohmann_json::nlohmann_json ZLIB::ZLIB

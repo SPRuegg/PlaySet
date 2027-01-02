@@ -3,7 +3,7 @@
 #include "fixture_support.hpp"
 #include "importing/artwork_fixture.hpp"
 #include "songs/song_configuration_capture.hpp"
-#include "songs/song_file.hpp"
+#include "songs/files/song_file.hpp"
 #include "playback/transport/transport.hpp"
 
 #include <algorithm>

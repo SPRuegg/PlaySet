@@ -17,7 +17,7 @@ Link your target to `PlaySet::Songs`. This operation checks sources and returns 
 ## Choosing replacement sources
 
 ```cpp
-#include "songs/song_file.hpp"
+#include "songs/files/song_file.hpp"
 #include "songs/song_configuration_relink.hpp"
 
 const auto saved = playset::read_song_configuration(file);
