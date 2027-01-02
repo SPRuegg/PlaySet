@@ -7,7 +7,8 @@ struct TrackSection: View {
         ZStack(alignment: .topLeading) {
             if let song = workspace.song {
                 TrackTimeline(duration: song.duration, playback: workspace.playback,
-                              receivedAt: workspace.playbackReceivedAt, drawing: workspace.waveformDrawing)
+                              receivedAt: workspace.playbackReceivedAt, drawing: workspace.waveformDrawing,
+                              grid: song.timingGrid)
                     .id(workspace.songGeneration)
                 if let error = song.waveform?.failureMessage {
                     Label("Waveform unavailable", systemImage: "exclamationmark.triangle")

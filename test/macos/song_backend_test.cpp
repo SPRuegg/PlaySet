@@ -44,6 +44,7 @@ struct Snapshot {
   uint32_t width = 0, height = 0;
   size_t tempos = 0, meters = 0, sections = 0;
   std::vector<SongSection> section_values;
+  bool grid_available = false;
   std::thread::id thread;
 
   explicit Snapshot(const PSLoadResult &result) : status(result.status), thread(std::this_thread::get_id()) {
@@ -74,6 +75,7 @@ struct Snapshot {
     tempos = song.tempo_point_count;
     meters = song.time_signature_count;
     sections = song.section_count;
+    grid_available = song.timing_grid != nullptr;
     for (size_t i = 0; i < song.section_count; ++i) {
       const auto &section = song.sections[i];
       section_values.push_back({section.id, section.name, section.start_seconds, section.end_seconds});
@@ -861,6 +863,7 @@ void timing() {
     require(result.status == PSLoadStatusLoaded && result.stopped && result.error.empty() &&
         result.tempos == ((selection & 1) ? 2U : 0U) && result.meters == ((selection & 2) ? 2U : 0U) &&
         result.sections == ((selection & 4) ? 2U : 0U), "Saved optional timing was lost or inherited from the previous song");
+    require(result.grid_available == ((selection & 3) == 3), "Native grid invented missing timing or depended on sections");
     if (selection & 4) {
       require(result.section_values[0].id == "section-7" && result.section_values[1].id == "section-2" &&
               result.section_values[0].name == "Verse" && result.section_values[1].name == "Verse" &&

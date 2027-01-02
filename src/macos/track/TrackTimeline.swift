@@ -15,11 +15,12 @@ struct TrackTimeline: View {
     let playback: PlaybackState
     let receivedAt: ContinuousClock.Instant
     let drawing: WaveformDrawing?
+    let grid: SongTimingGrid?
 
     var body: some View {
         ZStack {
             TimelineView(.animation(minimumInterval: 1.0 / 60, paused: playback.status != .playing)) { _ in
-                TimelineFrame(duration: duration, position: displayedPosition, drawing: drawing)
+                TimelineFrame(duration: duration, position: displayedPosition, drawing: drawing, grid: grid)
             }
             .padding(.top, TrackTimelineLayout.topSpace)
             PlaybackNeedle()
@@ -48,6 +49,7 @@ private struct TimelineFrame: View {
     let duration: Double
     let position: Double
     let drawing: WaveformDrawing?
+    let grid: SongTimingGrid?
 
     var body: some View {
         Canvas { context, size in
@@ -63,8 +65,37 @@ private struct TimelineFrame: View {
                 clipped.clip(to: outline)
                 drawWaveform(drawing, context: &clipped, frame: frame, viewport: size.width)
             }
+            if let grid {
+                var clipped = context
+                clipped.clip(to: outline)
+                drawGrid(grid, context: &clipped, frame: frame, viewport: size.width)
+            }
             context.stroke(outline, with: .color(Color(white: 64 / 255)), lineWidth: 1)
         }
+    }
+
+    private func drawGrid(_ grid: SongTimingGrid, context: inout GraphicsContext,
+                          frame: CGRect, viewport: CGFloat) {
+        let scale = Double(TrackTimelineLayout.pointsPerSecond)
+        let from = max(0, Double(-frame.minX) / scale)
+        let to = min(duration, Double(viewport - frame.minX) / scale)
+        guard frame.height > 20 else { return }
+        var beats = Path()
+        var measures = Path()
+        for tick in grid.ticks(from: from, to: to) {
+            let x = frame.minX + CGFloat(tick.seconds) * TrackTimelineLayout.pointsPerSecond
+            let top = CGPoint(x: x, y: frame.minY + 10)
+            let bottom = CGPoint(x: x, y: frame.maxY - 10)
+            if tick.measure {
+                measures.move(to: top)
+                measures.addLine(to: bottom)
+            } else {
+                beats.move(to: top)
+                beats.addLine(to: bottom)
+            }
+        }
+        context.stroke(beats, with: .color(.white.opacity(0.12)), lineWidth: 0.7)
+        context.stroke(measures, with: .color(Color(white: 129 / 255)), lineWidth: 1.2)
     }
 
     private func drawWaveform(_ drawing: WaveformDrawing, context: inout GraphicsContext,

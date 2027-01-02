@@ -255,6 +255,43 @@ private func waveformRequests(source: URL) async throws {
     }
 }
 
+private func timingGridRequests(source: URL) async throws {
+    func retainedGrid() async throws -> SongTimingGrid {
+        guard let backend = SongBackend(), case let .loaded(stem, _) = await backend.load([source]) else {
+            throw CheckFailure(message: "Could not inspect timing fixture duration.")
+        }
+        try require(stem.timingGrid == nil, "A stem-only song invented a timing grid.")
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        try FileManager.default.copyItem(at: source, to: folder.appendingPathComponent("Bass.wav"))
+        let set = folder.appendingPathComponent("Timing.als")
+        let xml = """
+        <Ableton><LiveSet><Tracks><AudioTrack><DeviceChain><MainSequencer><Sample>
+        <ArrangerAutomation><Events><AudioClip><CurrentStart Value="0"/>
+        <CurrentEnd Value="\(stem.duration)"/><IsWarped Value="false"/>
+        <Loop><LoopStart Value="0"/><StartRelative Value="0"/>
+        <LoopEnd Value="\(stem.duration)"/><LoopOn Value="false"/></Loop>
+        <SampleRef><FileRef><RelativePathType Value="3"/><RelativePath Value="Bass.wav"/>
+        </FileRef></SampleRef></AudioClip></Events></ArrangerAutomation></Sample></MainSequencer>
+        </DeviceChain></AudioTrack></Tracks><MasterTrack><MasterChain><Mixer>
+        <Tempo><Manual Value="120"/></Tempo><TimeSignature><Manual Value="201"/>
+        </TimeSignature></Mixer></MasterChain></MasterTrack></LiveSet></Ableton>
+        """
+        try xml.write(to: set, atomically: true, encoding: .utf8)
+        guard case let .loaded(song, _) = await backend.load([set]), let grid = song.timingGrid else {
+            throw CheckFailure(message: "The Swift adapter lost imported tempo or meter data.")
+        }
+        try require(song.sections.isEmpty, "A timing grid invented sections.")
+        return grid
+    }
+    let grid = try await retainedGrid()
+    let ticks = grid.ticks(from: 0, to: 0.5)
+    try require(ticks.count == 2 && ticks[0].seconds == 0 && ticks[0].measure &&
+                ticks[1].seconds == 0.5 && !ticks[1].measure,
+                "Swift timing data depended on released callbacks, media files, or backend ownership.")
+}
+
 private func waveformLoadingResults() throws {
     let original = "/Music/Song.als".withCString { source in
         var song = PSSongInfo()
@@ -322,6 +359,7 @@ struct SongBackendChecks {
             .appendingPathComponent("fingerprint/tone.wav")
         try await setEntryRequests(source: source)
         try await waveformRequests(source: source)
+        try await timingGridRequests(source: source)
         try await compressedLoadingWaveforms(fixtures: URL(fileURLWithPath: CommandLine.arguments[1]))
         guard case let .updated(empty) = await backend.signalLevels() else {
             throw CheckFailure(message: "Empty signal inspection failed.")

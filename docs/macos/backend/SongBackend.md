@@ -62,7 +62,7 @@ The project is inspected again before importing, and the selected set must still
 
 `PSLoadResult` and every pointer reachable from it are valid only during the callback. Copy any strings, arrays, or PNG bytes you want to keep. Do not retain the result pointer or free its fields.
 
-The song summary includes its set entry ID, source, ordered tracks and their settings, duration, sample rate, master settings, stopped state, optional song name and key, optional PNG artwork, timing counts, and available sections. Warnings are returned separately from errors. The set retains imported tempo maps, time-signature changes, sections, artwork, and any restored configuration with the appropriate entry.
+The song summary includes its set entry ID, source, ordered tracks and their settings, duration, sample rate, master settings, stopped state, optional song name and key, optional PNG artwork, timing counts, and available sections. When both tempo and time-signature maps are present, you can also query beat and measure timestamps through its [timing grid](SongTimingGrid.md). Warnings are returned separately from errors. The set retains imported tempo maps, time-signature changes, sections, artwork, and any restored configuration with the appropriate entry.
 
 Each entry in `sections` supplies its ID, name, start, and end in playback-relative seconds. Use the supplied order and keep repeated names as separate sections. `section_count` is zero when there are no sections; you do not need to create a replacement section for a stem-only song. Swift's `LoadedSong.sections` owns copied section values, including their text, so you can keep them after the callback returns.
 

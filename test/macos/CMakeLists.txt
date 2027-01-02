@@ -2,9 +2,21 @@ find_library(NATIVE_TEST_IMAGEIO ImageIO REQUIRED)
 find_library(NATIVE_TEST_COREGRAPHICS CoreGraphics REQUIRED)
 find_library(NATIVE_TEST_COREFOUNDATION CoreFoundation REQUIRED)
 
+add_executable(native_timing_grid_test timing_grid_test.cpp
+  "${PROJECT_SOURCE_DIR}/src/macos/backend/timing_grid.cpp")
+target_include_directories(native_timing_grid_test PRIVATE "${PROJECT_SOURCE_DIR}/src/macos/backend")
+target_link_libraries(native_timing_grid_test PRIVATE PlaySet::Importing PlaySet::Songs)
+set_target_properties(native_timing_grid_test PROPERTIES CXX_EXTENSIONS OFF)
+target_compile_options(native_timing_grid_test PRIVATE -Wall -Wextra -Wpedantic)
+foreach(case IN ITEMS constant changes ramps missing limits lifetime)
+  add_test(NAME macos.timing_grid_${case} COMMAND native_timing_grid_test "${case}")
+  set_tests_properties(macos.timing_grid_${case} PROPERTIES TIMEOUT 10)
+endforeach()
+
 add_executable(native_song_backend_test song_backend_test.cpp
   "${PROJECT_SOURCE_DIR}/src/macos/backend/song_backend.cpp"
   "${PROJECT_SOURCE_DIR}/src/macos/backend/waveform_worker.cpp"
+  "${PROJECT_SOURCE_DIR}/src/macos/backend/timing_grid.cpp"
   playback_output.cpp)
 target_include_directories(native_song_backend_test PRIVATE
   "${PROJECT_SOURCE_DIR}/src/macos/backend" "${PROJECT_SOURCE_DIR}/test")
@@ -26,7 +38,8 @@ endforeach()
 # This adapter test links silent output and never opens an audio device or a window.
 add_library(native_swift_backend_support SHARED
   "${PROJECT_SOURCE_DIR}/src/macos/backend/song_backend.cpp"
-  "${PROJECT_SOURCE_DIR}/src/macos/backend/waveform_worker.cpp" playback_output.cpp)
+  "${PROJECT_SOURCE_DIR}/src/macos/backend/waveform_worker.cpp"
+  "${PROJECT_SOURCE_DIR}/src/macos/backend/timing_grid.cpp" playback_output.cpp)
 target_include_directories(native_swift_backend_support PRIVATE
   "${PROJECT_SOURCE_DIR}/src/macos/backend")
 target_link_libraries(native_swift_backend_support PRIVATE PlaySet::Importing PlaySet::Set
@@ -52,6 +65,7 @@ add_custom_command(OUTPUT "${NATIVE_SWIFT_TEST_BINARY}"
     "${PROJECT_SOURCE_DIR}/src/macos/backend/SetEntries.swift"
     "${PROJECT_SOURCE_DIR}/src/macos/backend/SignalReadings.swift"
     "${PROJECT_SOURCE_DIR}/src/macos/backend/SongWaveform.swift"
+    "${PROJECT_SOURCE_DIR}/src/macos/backend/SongTimingGrid.swift"
     "${CMAKE_CURRENT_SOURCE_DIR}/song_backend_swift_test.swift"
     "$<TARGET_FILE:native_swift_backend_support>"
     -Xlinker -rpath -Xlinker "$<TARGET_FILE_DIR:native_swift_backend_support>"
@@ -62,6 +76,7 @@ add_custom_command(OUTPUT "${NATIVE_SWIFT_TEST_BINARY}"
     "${PROJECT_SOURCE_DIR}/src/macos/backend/SetEntries.swift"
     "${PROJECT_SOURCE_DIR}/src/macos/backend/SignalReadings.swift"
     "${PROJECT_SOURCE_DIR}/src/macos/backend/SongWaveform.swift"
+    "${PROJECT_SOURCE_DIR}/src/macos/backend/SongTimingGrid.swift"
     "${CMAKE_CURRENT_SOURCE_DIR}/song_backend_swift_test.swift"
   VERBATIM COMMAND_EXPAND_LISTS)
 add_custom_target(native_swift_backend_test ALL DEPENDS "${NATIVE_SWIFT_TEST_BINARY}")

@@ -22,6 +22,7 @@ struct LoadedSong: Sendable {
     let tempoPointCount: Int
     let timeSignatureCount: Int
     let sections: [LoadedSection]
+    let timingGrid: SongTimingGrid?
     private(set) var waveform: WaveformResult?
 
     var sectionCount: Int { sections.count }
@@ -51,6 +52,7 @@ struct LoadedSong: Sendable {
         tempoPointCount = song.tempo_point_count
         timeSignatureCount = song.time_signature_count
         sections = UnsafeBufferPointer(start: song.sections, count: song.section_count).map(LoadedSection.init)
+        timingGrid = SongTimingGrid(copying: song.timing_grid)
     }
 }
 

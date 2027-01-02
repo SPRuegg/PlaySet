@@ -9,6 +9,14 @@ extern "C" {
 #endif
 
 typedef struct PSBackend PSBackend;
+typedef struct PSTimingGrid PSTimingGrid;
+
+enum { PS_TIMING_GRID_MAX_TICKS = 2048 };
+
+typedef struct PSTimingTick {
+  double seconds;
+  bool measure;
+} PSTimingTick;
 
 typedef enum PSLoadStatus {
   PSLoadStatusLoaded,
@@ -54,6 +62,7 @@ typedef struct PSSongInfo {
   const char *key;
   uint64_t entry_id;
   const PSSectionInfo *sections;
+  const PSTimingGrid *timing_grid;
 } PSSongInfo;
 
 typedef struct PSLoadResult {
@@ -283,6 +292,17 @@ uint64_t ps_backend_waveform(PSBackend *backend, uint64_t entry_id,
                              PSWaveformCompletion completion, void *context);
 // Safe before or after completion; only cancels this particular request ID.
 void ps_backend_cancel_waveform(PSBackend *backend, uint64_t request_id);
+
+// Copy during the song callback to retain this immutable snapshot independently.
+// A missing tempo or time-signature map supplies no grid. Copy may return null.
+PSTimingGrid *ps_timing_grid_copy(const PSTimingGrid *grid);
+void ps_timing_grid_destroy(PSTimingGrid *grid);
+// Pure, thread-safe timing math; no file access, locks, or allocation on success.
+// Fills at most PS_TIMING_GRID_MAX_TICKS entries, within the song's duration.
+// Invalid arguments return zero. Dense ranges stop at capacity; queries also stop
+// if successive ticks can no longer be represented distinctly.
+size_t ps_timing_grid_ticks(const PSTimingGrid *grid, double from_seconds, double to_seconds,
+                            PSTimingTick *output, size_t capacity);
 
 #ifdef __cplusplus
 }

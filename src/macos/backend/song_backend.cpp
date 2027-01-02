@@ -1,5 +1,6 @@
 #include "song_backend.h"
 #include "waveform_worker.hpp"
+#include "timing_grid.hpp"
 
 #include "importing/ableton/ableton_project.hpp"
 #include "songs/song_configuration_playback.hpp"
@@ -116,6 +117,7 @@ struct Reply {
   std::vector<SongSection> sections;
   std::vector<PSSectionInfo> section_info;
   std::shared_ptr<playset::native::WaveformSource> waveform_source;
+  playset::native::TimingGridHandle grid{nullptr, ps_timing_grid_destroy};
 
   void describe(const SetEntrySource &entry_source, const SongConfiguration *configuration,
                 const SongConfigurationTiming &timing, const std::optional<SongArtwork> &cover,
@@ -147,6 +149,8 @@ struct Reply {
     section_info.reserve(sections.size());
     for (const auto &section : sections)
       section_info.push_back({section.id.c_str(), section.name.c_str(), section.start_seconds, section.end_seconds});
+    grid = playset::native::make_timing_grid(timing, state.duration_seconds);
+    info.timing_grid = grid.get();
     info.section_count = section_info.size();
     info.sections = section_info.data();
     waveform_source = std::make_shared<playset::native::WaveformSource>();
