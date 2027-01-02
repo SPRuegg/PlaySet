@@ -47,7 +47,7 @@ If Save As fails, the previous successful destination stays selected. A failed f
 
 When you open a configuration with a supplied song name or key, Save and Save As retain that exact text alongside your current mixer settings. Reopening or relinking does not replace it with a source filename or folder name. A song without either value stays without it.
 
-Supply these optional fields through the shared configuration API or in a valid [song configuration](../songs/SongConfiguration.md#optional-name-and-key).
+Supply these optional fields through the shared configuration API or in a valid [song configuration](../songs/configuration/SongConfiguration.md#optional-name-and-key).
 
 ## Keeping timing and sections
 
@@ -77,7 +77,7 @@ artwork
 
 The two artwork readings should report the same dimensions and byte count. Reopening uses the embedded image, so you can remove or move the original cover file after saving. Later saves keep that image alongside your current mixer settings and timing. Saving does not search for a replacement cover in the stem folder.
 
-A song without artwork stays valid and leaves the optional field out. Invalid embedded artwork rejects an Open before replacing your current song; your cover and save destination remain available. Artwork does not contribute to stem fingerprints or change mixer settings. [SongConfiguration](../songs/SongConfiguration.md#optional-artwork) explains the image and file-size limits.
+A song without artwork stays valid and leaves the optional field out. Invalid embedded artwork rejects an Open before replacing your current song; your cover and save destination remain available. Artwork does not contribute to stem fingerprints or change mixer settings. [SongConfiguration](../songs/configuration/SongConfiguration.md#optional-artwork) explains the image and file-size limits.
 
 ## Source checks and playback
 

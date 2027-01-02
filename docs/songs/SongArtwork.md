@@ -34,4 +34,4 @@ The PNG must contain one complete image with matching `width` and `height`, each
 
 The importer and saved configurations share `maximum_artwork_png_bytes` and `maximum_artwork_pixels`, declared alongside this struct. Imported covers are already resized and normalized before they reach this representation.
 
-You can optionally embed this value in [SongConfiguration](SongConfiguration.md#optional-artwork). Its PNG data is stored as Base64 in the JSON, so reading the configuration does not need the original cover file. A configuration without artwork remains valid.
+You can optionally embed this value in [SongConfiguration](configuration/SongConfiguration.md#optional-artwork). Its PNG data is stored as Base64 in the JSON, so reading the configuration does not need the original cover file. A configuration without artwork remains valid.

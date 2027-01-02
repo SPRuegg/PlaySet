@@ -1,6 +1,6 @@
 # Song configuration files
 
-`save_song_configuration()` writes a [SongConfiguration](SongConfiguration.md) to a `.plsong` file. You can use the same function for a new destination or to update a file you already saved.
+`save_song_configuration()` writes a [SongConfiguration](configuration/SongConfiguration.md) to a `.plsong` file. You can use the same function for a new destination or to update a file you already saved.
 
 ## Definition
 
@@ -43,7 +43,7 @@ const auto configuration = playset::read_song_configuration("/Documents/Songs/Ex
 
 Pass an absolute or relative path to an existing `.plsong` file. Extension checks ignore letter case, and a symlink to a regular file is accepted. Directories and other file types are rejected.
 
-The function accepts up to 2 MiB of JSON and passes it to [parse_song_configuration()](SongConfiguration.md#reading-json). It checks the size before opening the file and keeps enforcing the limit while reading, in case the file grows. Empty, malformed, or invalid configurations throw instead of returning a partial result. Filesystem and read failures also throw.
+The function accepts up to 2 MiB of JSON and passes it to [parse_song_configuration()](configuration/SongConfiguration.md#reading-json). It checks the size before opening the file and keeps enforcing the limit while reading, in case the file grows. Empty, malformed, or invalid configurations throw instead of returning a partial result. Filesystem and read failures also throw.
 
 You receive configuration data only. Reading does not open the stems, verify their fingerprints, or apply settings to playback. It also does not write anything to disk. You can inspect a configuration even when its original audio folder is unavailable.
 

@@ -2,7 +2,7 @@
 
 `SongConfigurationCapture` lets you capture a loaded song's source references and requested mixer settings while keeping its supplied name, key, timing, and artwork. Keep one capture object for the configuration you are working on, and call `capture()` whenever you need its current values without changing playback.
 
-It produces a [SongConfiguration](SongConfiguration.md) in memory. It does not write a file or start playback.
+It produces a [SongConfiguration](configuration/SongConfiguration.md) in memory. It does not write a file or start playback.
 
 ## Definition
 
@@ -71,7 +71,7 @@ You can do this with a freshly captured configuration as well as one read from d
 
 The capture object keeps its own copies. Changing the supplied configuration or an earlier result does not change later captures. Each capture keeps the exact text alongside your current mixer settings; it does not infer a name from the folder, identify a key from the audio, or transpose anything.
 
-Creating a capture from only a transport and stem folder starts without a name or key. Continuing an older configuration without those fields keeps them absent. Invalid supplied text is rejected when you construct the capture, without replacing or restarting playback. The [configuration format](SongConfiguration.md#optional-name-and-key) describes the text rules and limits.
+Creating a capture from only a transport and stem folder starts without a name or key. Continuing an older configuration without those fields keeps them absent. Invalid supplied text is rejected when you construct the capture, without replacing or restarting playback. The [configuration format](configuration/SongConfiguration.md#optional-name-and-key) describes the text rules and limits.
 
 ## Keeping imported timing
 

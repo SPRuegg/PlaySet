@@ -1,7 +1,7 @@
 #pragma once
 
 #include "song_backend.h"
-#include "songs/song_configuration.hpp"
+#include "songs/configuration/song_configuration.hpp"
 
 #include <memory>
 

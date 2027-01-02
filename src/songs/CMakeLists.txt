@@ -16,10 +16,10 @@ find_library(SONG_COREFOUNDATION CoreFoundation REQUIRED)
 add_library(playset_songs STATIC
   song_configuration_artwork.cpp
   macos/song_artwork_validation.cpp
-  song_configuration.cpp
-  song_configuration_reader.cpp
-  song_configuration_validation.cpp
-  song_configuration_metadata.cpp
+  configuration/song_configuration.cpp
+  configuration/song_configuration_reader.cpp
+  configuration/song_configuration_validation.cpp
+  configuration/song_configuration_metadata.cpp
   song_configuration_timing_validation.cpp
   song_configuration_timing.cpp
   song_configuration_relink.cpp
