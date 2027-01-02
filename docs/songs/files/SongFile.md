@@ -26,7 +26,7 @@ Pass the destination and a complete configuration. The function validates and se
 
 You can pass an absolute or relative path. The filename must end in `.plsong`; extension checks ignore letter case. The parent folder must already exist. This function does not create folders or choose a default location.
 
-To capture current playback settings first, combine it with [SongConfigurationCapture](../SongConfigurationCapture.md):
+To capture current playback settings first, combine it with [SongConfigurationCapture](../playback/SongConfigurationCapture.md):
 
 ```cpp
 const auto configuration = capture.capture();
@@ -47,7 +47,7 @@ The function accepts up to 2 MiB of JSON and passes it to [parse_song_configurat
 
 You receive configuration data only. Reading does not open the stems, verify their fingerprints, or apply settings to playback. It also does not write anything to disk. You can inspect a configuration even when its original audio folder is unavailable.
 
-Once you have read the configuration, [restore_song_configuration()](../SongConfigurationPlayback.md) can verify its sources and create stopped playback with its settings restored.
+Once you have read the configuration, [restore_song_configuration()](../playback/SongConfigurationPlayback.md) can verify its sources and create stopped playback with its settings restored.
 
 Like saving, reading uses blocking file access. Call it outside the audio callback.
 

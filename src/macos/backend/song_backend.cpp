@@ -3,7 +3,7 @@
 #include "timing_grid.hpp"
 
 #include "importing/ableton/ableton_project.hpp"
-#include "songs/song_configuration_playback.hpp"
+#include "songs/playback/song_configuration_playback.hpp"
 #include "songs/song_configuration_relink.hpp"
 #include "set/song_set.hpp"
 #include "songs/files/song_file.hpp"

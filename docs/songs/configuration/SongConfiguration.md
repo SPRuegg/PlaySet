@@ -6,7 +6,7 @@ You can turn a configuration into JSON with `serialize_song_configuration()` and
 
 To save or read a file on disk, use the [song file functions](../files/SongFile.md).
 
-To verify its stems and restore the mixer into stopped playback, use [restore_song_configuration()](../SongConfigurationPlayback.md).
+To verify its stems and restore the mixer into stopped playback, use [restore_song_configuration()](../playback/SongConfigurationPlayback.md).
 
 ## Using the module
 
@@ -18,7 +18,7 @@ const std::string text = playset::serialize_song_configuration(configuration);
 
 You supply a complete `SongConfiguration`. The function validates its fields and returns JSON with two-space indentation and a final newline. Calling it again with the same configuration returns the same text. If validation fails, it throws `std::invalid_argument` instead of returning part of a document.
 
-The `PlaySet::Songs` target uses the audio module's fingerprint types. It does not depend on playback or the console. Its JSON library stays behind this interface, so your calling code works with ordinary C++ structs and strings. To build a configuration from a loaded transport, use the separate [SongConfigurationCapture](../SongConfigurationCapture.md) adapter.
+The `PlaySet::Songs` target uses the audio module's fingerprint types. It does not depend on playback or the console. Its JSON library stays behind this interface, so your calling code works with ordinary C++ structs and strings. To build a configuration from a loaded transport, use the separate [SongConfigurationCapture](../playback/SongConfigurationCapture.md) adapter.
 
 ## Reading JSON
 
@@ -144,7 +144,7 @@ const auto timing = playset::restore_song_timing(configuration.timing);
 
 You receive `std::nullopt` when no timing collection was supplied. Otherwise, the returned value holds independent copies of the available points and sections. Missing collections appear as empty vectors in this runtime view; no tempo, meter, section, or raw locator is invented. Invalid values throw `std::invalid_argument`.
 
-Keep the configuration alongside that view when saving again. It remembers whether a collection was omitted or explicitly empty. [SongConfigurationCapture](../SongConfigurationCapture.md#keeping-imported-timing) keeps that distinction when you continue a saved configuration and capture new mixer settings.
+Keep the configuration alongside that view when saving again. It remembers whether a collection was omitted or explicitly empty. [SongConfigurationCapture](../playback/SongConfigurationCapture.md#keeping-imported-timing) keeps that distinction when you continue a saved configuration and capture new mixer settings.
 
 For imported `SongTiming`, `capture_song_timing()` copies its nonempty tempo, time-signature, and section collections into `SongConfigurationTiming`. Empty runtime collections are left out, and raw locators are not copied. Both helpers are part of `PlaySet::Songs` and do not access audio or change playback.
 

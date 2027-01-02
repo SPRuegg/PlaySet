@@ -1,7 +1,7 @@
 #include "song_configuration_relink_playback.hpp"
 
 #include "song_configuration_relink_internal.hpp"
-#include "song_mixer_restore.hpp"
+#include "songs/playback/song_mixer_restore.hpp"
 
 #include <utility>
 

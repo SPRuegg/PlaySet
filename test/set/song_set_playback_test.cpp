@@ -1,7 +1,7 @@
 #include "../fixture_support.hpp"
 #include "set/song_set.hpp"
-#include "songs/song_configuration_capture.hpp"
-#include "songs/song_configuration_playback.hpp"
+#include "songs/playback/song_configuration_capture.hpp"
+#include "songs/playback/song_configuration_playback.hpp"
 
 #include <algorithm>
 #include <iostream>

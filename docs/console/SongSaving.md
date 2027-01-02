@@ -81,7 +81,7 @@ A song without artwork stays valid and leaves the optional field out. Invalid em
 
 ## Source checks and playback
 
-For newly loaded stems or an imported song, the console creates one [SongConfigurationCapture](../songs/SongConfigurationCapture.md) when saving is first requested and reuses it for later saves. The first successful capture establishes its expected fingerprints. Opening a saved configuration instead keeps its existing song and track IDs and uses its saved fingerprints as the baseline. Later saves recalculate those fingerprints and reject a collection mismatch or changed per-track assignment. Choosing another destination does not reset that source check.
+For newly loaded stems or an imported song, the console creates one [SongConfigurationCapture](../songs/playback/SongConfigurationCapture.md) when saving is first requested and reuses it for later saves. The first successful capture establishes its expected fingerprints. Opening a saved configuration instead keeps its existing song and track IDs and uses its saved fingerprints as the baseline. Later saves recalculate those fingerprints and reject a collection mismatch or changed per-track assignment. Choosing another destination does not reset that source check.
 
 Click and guide references keep their mixer settings but stay excluded from collection identity. Identical musical stems remain separate tracks with separate IDs and settings.
 
