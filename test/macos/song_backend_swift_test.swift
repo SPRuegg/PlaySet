@@ -162,6 +162,176 @@ private func setEntryRequests(source: URL) async throws {
     }
     try require(restored.song?.tracks[0].volume == 1 && restored.playback.status == .stopped,
                 "The remaining occurrence inherited another entry's mixer edits.")
+    guard case let .ready(waveform)? = restored.song?.waveform else {
+        throw CheckFailure(message: "Activation returned before its source overview was prepared.")
+    }
+    try require(waveform.fromCache && waveform.entryID == second.entryID,
+                "Activation recalculated unchanged sources or attached another entry's waveform.")
+}
+
+private func copiedSectionsAndWaveform() throws {
+    let song = "/Music/Song.als".withCString { source in
+        "verse-1".withCString { firstID in
+            "verse-2".withCString { secondID in
+                "Verse".withCString { name in
+                    let sections = [PSSectionInfo(id: firstID, name: name, start_seconds: 0.5, end_seconds: 2),
+                                    PSSectionInfo(id: secondID, name: name, start_seconds: 2, end_seconds: 4)]
+                    return sections.withUnsafeBufferPointer { sections in
+                        var info = PSSongInfo()
+                        info.source = source
+                        info.sections = sections.baseAddress
+                        info.section_count = sections.count
+                        return LoadedSong(info)
+                    }
+                }
+            }
+        }
+    }
+    try require(song.sections.map(\.id) == ["verse-1", "verse-2"] &&
+                song.sections.map(\.name) == ["Verse", "Verse"] && song.sectionCount == 2 &&
+                song.sections[0].start == 0.5 && song.sections[0].end == 2 &&
+                song.sections[1].start == 2 && song.sections[1].end == 4,
+                "Section copies lost identities, repeated names, order, boundaries, or text ownership.")
+    var buckets = [PSWaveformBucket(minimum: -1.5, maximum: 0.75),
+                   PSWaveformBucket(minimum: 0, maximum: 0.25)]
+    let copied = buckets.withUnsafeBufferPointer { buckets in
+        var result = PSWaveformResult()
+        result.status = PSWaveformStatusReady
+        result.entry_id = UInt64.max
+        result.sample_rate = 44100
+        result.total_frames = 300
+        result.frames_per_bucket = 256
+        result.buckets = buckets.baseAddress
+        result.bucket_count = buckets.count
+        result.peak = 1.5
+        result.from_cache = true
+        return SongWaveform(result)
+    }
+    buckets[0] = PSWaveformBucket()
+    try require(copied.entryID == UInt64.max && copied.sampleRate == 44100 && copied.totalFrames == 300 &&
+                copied.framesPerBucket == 256 && copied.peak == 1.5 && copied.fromCache && copied.buckets.count == 2 &&
+                copied.buckets[0].minimum == -1.5 && copied.buckets[0].maximum == 0.75 &&
+                copied.buckets[1].maximum == 0.25,
+                "Waveform copies lost amplitudes, source timing, entry identity, or array ownership.")
+}
+
+private func waveformRequests(source: URL) async throws {
+    guard let backend = SongBackend(), case let .loaded(song, _) = await backend.load([source]),
+          case let .ready(initial)? = song.waveform,
+          case let .ready(waveform) = await backend.waveform(entryID: song.entryID) else {
+        throw CheckFailure(message: "Swift could not prepare a source waveform.")
+    }
+    try require(waveform.entryID == song.entryID && waveform.sampleRate == song.sampleRate &&
+                Double(waveform.totalFrames) / waveform.sampleRate == song.duration &&
+                !waveform.buckets.isEmpty && !initial.fromCache && waveform.fromCache &&
+                initial.entryID == song.entryID && initial.totalFrames == waveform.totalFrames && song.sections.isEmpty,
+                "Swift lost waveform identity, duration, or invented source sections.")
+    try await withThrowingTaskGroup(of: Void.self) { group in
+        for index in 0..<12 {
+            group.addTask {
+                if index.isMultiple(of: 2) {
+                    guard case let .ready(result) = await backend.waveform(entryID: song.entryID),
+                          result.entryID == song.entryID && result.fromCache && result.buckets.count == waveform.buckets.count else {
+                        throw CheckFailure(message: "Concurrent waveform requests were rejected or mixed up.")
+                    }
+                } else {
+                    guard case .updated = await backend.playback(.inspect),
+                          case .applied = await backend.setVolume(.master, to: 0.5) else {
+                        throw CheckFailure(message: "Waveform preparation blocked playback or mixer requests.")
+                    }
+                }
+            }
+        }
+        try await group.waitForAll()
+    }
+    let cancelled = Task {
+        withUnsafeCurrentTask { $0?.cancel() }
+        return await backend.waveform(entryID: song.entryID)
+    }
+    guard case .cancelled = await cancelled.value,
+          case .ready = await backend.waveform(entryID: song.entryID),
+          case .failed = await backend.waveform(entryID: 0) else {
+        throw CheckFailure(message: "Cancellation or rejection left the Swift waveform gate blocked.")
+    }
+}
+
+private func timingGridRequests(source: URL) async throws {
+    func retainedGrid() async throws -> SongTimingGrid {
+        guard let backend = SongBackend(), case let .loaded(stem, _) = await backend.load([source]) else {
+            throw CheckFailure(message: "Could not inspect timing fixture duration.")
+        }
+        try require(stem.timingGrid == nil, "A stem-only song invented a timing grid.")
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        try FileManager.default.copyItem(at: source, to: folder.appendingPathComponent("Bass.wav"))
+        let set = folder.appendingPathComponent("Timing.als")
+        let xml = """
+        <Ableton><LiveSet><Tracks><AudioTrack><DeviceChain><MainSequencer><Sample>
+        <ArrangerAutomation><Events><AudioClip><CurrentStart Value="0"/>
+        <CurrentEnd Value="\(stem.duration)"/><IsWarped Value="false"/>
+        <Loop><LoopStart Value="0"/><StartRelative Value="0"/>
+        <LoopEnd Value="\(stem.duration)"/><LoopOn Value="false"/></Loop>
+        <SampleRef><FileRef><RelativePathType Value="3"/><RelativePath Value="Bass.wav"/>
+        </FileRef></SampleRef></AudioClip></Events></ArrangerAutomation></Sample></MainSequencer>
+        </DeviceChain></AudioTrack></Tracks><MasterTrack><MasterChain><Mixer>
+        <Tempo><Manual Value="120"/></Tempo><TimeSignature><Manual Value="201"/>
+        </TimeSignature></Mixer></MasterChain></MasterTrack></LiveSet></Ableton>
+        """
+        try xml.write(to: set, atomically: true, encoding: .utf8)
+        guard case let .loaded(song, _) = await backend.load([set]), let grid = song.timingGrid else {
+            throw CheckFailure(message: "The Swift adapter lost imported tempo or meter data.")
+        }
+        try require(song.sections.isEmpty, "A timing grid invented sections.")
+        return grid
+    }
+    let grid = try await retainedGrid()
+    let ticks = grid.ticks(from: 0, to: 0.5)
+    try require(ticks.count == 2 && ticks[0].seconds == 0 && ticks[0].measure &&
+                ticks[1].seconds == 0.5 && !ticks[1].measure,
+                "Swift timing data depended on released callbacks, media files, or backend ownership.")
+}
+
+private func waveformLoadingResults() throws {
+    let original = "/Music/Song.als".withCString { source in
+        var song = PSSongInfo()
+        song.source = source
+        song.entry_id = 7
+        song.duration_seconds = 10
+        return LoadedSong(song)
+    }
+    let loaded = SongOpenResult.loaded(original, warnings: ["Import warning"])
+    for failure in [WaveformResult.failed("Source changed"), .cancelled] {
+        guard case let .loaded(song, warnings) = loaded.withWaveform(failure) else {
+            throw CheckFailure(message: "A waveform failure became an audio loading failure.")
+        }
+        try require(song.entryID == original.entryID && song.source == original.source &&
+                    song.duration == original.duration && warnings == ["Import warning"] &&
+                    song.waveform?.failureMessage != nil && original.waveform == nil,
+                    "Attaching a waveform failure changed song metadata, import warnings, or the original summary.")
+    }
+    guard case let .failed(message) = SongOpenResult.failed("Audio failure").withWaveform(.cancelled),
+          message == "Audio failure" else {
+        throw CheckFailure(message: "An audio loading failure was replaced by a waveform result.")
+    }
+}
+
+private func compressedLoadingWaveforms(fixtures: URL) async throws {
+    guard let backend = SongBackend() else { throw CheckFailure(message: "Could not start waveform loading backend.") }
+    for name in ["tone.m4a", "tone-alac.m4a"] {
+        let source = fixtures.appendingPathComponent(name)
+        guard case let .loaded(song, _) = await backend.load([source]),
+              case let .ready(waveform)? = song.waveform else {
+            throw CheckFailure(message: "Compressed loading returned without preparing its waveform.")
+        }
+        try require(waveform.entryID == song.entryID && !waveform.fromCache &&
+                    Double(waveform.totalFrames) / waveform.sampleRate == song.duration,
+                    "Compressed loading returned another source's waveform or timeline.")
+        guard case let .updated(state) = await backend.playback(.inspect), state.status == .stopped,
+              state.position == 0 else {
+            throw CheckFailure(message: "Waveform preparation changed stopped loading behavior.")
+        }
+    }
 }
 
 @main
@@ -170,6 +340,8 @@ struct SongBackendChecks {
         try copiedSetEntries()
         try copiedSongMetadata()
         try copiedSignalReadings()
+        try copiedSectionsAndWaveform()
+        try waveformLoadingResults()
         let sourceFailure = "Saved stems unavailable".withCString { message in
             var result = PSLoadResult()
             result.status = PSLoadStatusRelinkRequired
@@ -186,6 +358,9 @@ struct SongBackendChecks {
         let source = URL(fileURLWithPath: CommandLine.arguments[1])
             .appendingPathComponent("fingerprint/tone.wav")
         try await setEntryRequests(source: source)
+        try await waveformRequests(source: source)
+        try await timingGridRequests(source: source)
+        try await compressedLoadingWaveforms(fixtures: URL(fileURLWithPath: CommandLine.arguments[1]))
         guard case let .updated(empty) = await backend.signalLevels() else {
             throw CheckFailure(message: "Empty signal inspection failed.")
         }

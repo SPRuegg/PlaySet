@@ -9,6 +9,14 @@ extern "C" {
 #endif
 
 typedef struct PSBackend PSBackend;
+typedef struct PSTimingGrid PSTimingGrid;
+
+enum { PS_TIMING_GRID_MAX_TICKS = 2048 };
+
+typedef struct PSTimingTick {
+  double seconds;
+  bool measure;
+} PSTimingTick;
 
 typedef enum PSLoadStatus {
   PSLoadStatusLoaded,
@@ -25,6 +33,13 @@ typedef struct PSTrackInfo {
   bool muted;
   bool solo;
 } PSTrackInfo;
+
+typedef struct PSSectionInfo {
+  const char *id;
+  const char *name;
+  double start_seconds;
+  double end_seconds;
+} PSSectionInfo;
 
 typedef struct PSSongInfo {
   const char *source;
@@ -46,6 +61,8 @@ typedef struct PSSongInfo {
   const char *name;
   const char *key;
   uint64_t entry_id;
+  const PSSectionInfo *sections;
+  const PSTimingGrid *timing_grid;
 } PSSongInfo;
 
 typedef struct PSLoadResult {
@@ -172,8 +189,34 @@ typedef struct PSSignalResult {
   const char *error;
 } PSSignalResult;
 
+typedef enum PSWaveformStatus {
+  PSWaveformStatusReady,
+  PSWaveformStatusCancelled,
+  PSWaveformStatusFailed
+} PSWaveformStatus;
+
+typedef struct PSWaveformBucket {
+  double minimum;
+  double maximum;
+} PSWaveformBucket;
+
+typedef struct PSWaveformResult {
+  PSWaveformStatus status;
+  uint64_t entry_id;
+  double sample_rate;
+  int64_t total_frames;
+  int64_t frames_per_bucket;
+  const PSWaveformBucket *buckets;
+  size_t bucket_count;
+  double peak;
+  const char *error;
+  bool from_cache;
+} PSWaveformResult;
+
+typedef void (*PSWaveformCompletion)(void *context, const PSWaveformResult *result);
+
 // Results and their pointers are read-only and valid only during the callback.
-// Callbacks run on the backend worker. Copy what you need before returning;
+// Callbacks run on their request's worker. Copy what you need before returning;
 // dispatch UI work to the main thread and never destroy the backend here.
 // Callbacks must not throw. Keep context alive until the callback returns.
 typedef void (*PSLoadCompletion)(void *context, const PSLoadResult *result);
@@ -237,6 +280,29 @@ bool ps_backend_set_master_muted(PSBackend *backend, bool muted,
 // Stereo arrays use left, right order and linear amplitudes. Inactive playback is silent.
 // Uses the same admission and callback lifetime rules as the other requests.
 bool ps_backend_signal_levels(PSBackend *backend, PSSignalCompletion completion, void *context);
+
+// Separate worker and admission slot; does not occupy the playback command worker.
+// Returns a nonzero request ID when accepted, or zero without calling back.
+// Results belong to the requested active entry; discard them if your entry changes.
+// The callback runs once on the waveform worker, with the same pointer lifetime
+// and shutdown restrictions as other callbacks. Changing entries cancels the scan.
+// Completed overviews remain cached for their set entries, with source checks
+// before reuse. Removing an entry releases its ownership of cached data.
+uint64_t ps_backend_waveform(PSBackend *backend, uint64_t entry_id,
+                             PSWaveformCompletion completion, void *context);
+// Safe before or after completion; only cancels this particular request ID.
+void ps_backend_cancel_waveform(PSBackend *backend, uint64_t request_id);
+
+// Copy during the song callback to retain this immutable snapshot independently.
+// A missing tempo or time-signature map supplies no grid. Copy may return null.
+PSTimingGrid *ps_timing_grid_copy(const PSTimingGrid *grid);
+void ps_timing_grid_destroy(PSTimingGrid *grid);
+// Pure, thread-safe timing math; no file access, locks, or allocation on success.
+// Fills at most PS_TIMING_GRID_MAX_TICKS entries, within the song's duration.
+// Invalid arguments return zero. Dense ranges stop at capacity; queries also stop
+// if successive ticks can no longer be represented distinctly.
+size_t ps_timing_grid_ticks(const PSTimingGrid *grid, double from_seconds, double to_seconds,
+                            PSTimingTick *output, size_t capacity);
 
 #ifdef __cplusplus
 }

@@ -32,8 +32,14 @@ struct SetEntrySummary: Identifiable, Sendable {
 struct SetSnapshot: Sendable {
     let entries: [SetEntrySummary]
     let activeEntryID: UInt64?
-    let song: LoadedSong?
+    private(set) var song: LoadedSong?
     let playback: PlaybackState
+
+    func withWaveform(_ waveform: WaveformResult) -> SetSnapshot {
+        var snapshot = self
+        snapshot.song = song?.withWaveform(waveform)
+        return snapshot
+    }
 
     init(_ result: PSSetResult) {
         entries = UnsafeBufferPointer(start: result.entries, count: result.entry_count).map(SetEntrySummary.init)

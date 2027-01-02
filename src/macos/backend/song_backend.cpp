@@ -1,4 +1,6 @@
 #include "song_backend.h"
+#include "waveform_worker.hpp"
+#include "timing_grid.hpp"
 
 #include "importing/ableton/ableton_project.hpp"
 #include "songs/song_configuration_playback.hpp"
@@ -112,6 +114,10 @@ struct Reply {
   std::vector<std::string> warnings;
   std::vector<const char *> warning_pointers;
   std::optional<SongArtwork> artwork;
+  std::vector<SongSection> sections;
+  std::vector<PSSectionInfo> section_info;
+  std::shared_ptr<playset::native::WaveformSource> waveform_source;
+  playset::native::TimingGridHandle grid{nullptr, ps_timing_grid_destroy};
 
   void describe(const SetEntrySource &entry_source, const SongConfiguration *configuration,
                 const SongConfigurationTiming &timing, const std::optional<SongArtwork> &cover,
@@ -139,7 +145,18 @@ struct Reply {
     info.stopped = state.status == TransportStatus::stopped && state.position_seconds == 0;
     info.tempo_point_count = timing.tempo_map ? timing.tempo_map->size() : 0;
     info.time_signature_count = timing.time_signatures ? timing.time_signatures->size() : 0;
-    info.section_count = timing.sections ? timing.sections->size() : 0;
+    sections = timing.sections.value_or(std::vector<SongSection>{});
+    section_info.reserve(sections.size());
+    for (const auto &section : sections)
+      section_info.push_back({section.id.c_str(), section.name.c_str(), section.start_seconds, section.end_seconds});
+    grid = playset::native::make_timing_grid(timing, state.duration_seconds);
+    info.timing_grid = grid.get();
+    info.section_count = section_info.size();
+    info.sections = section_info.data();
+    waveform_source = std::make_shared<playset::native::WaveformSource>();
+    waveform_source->entry_id = id;
+    const auto sources = transport.stems();
+    waveform_source->stems.assign(sources.begin(), sources.end());
     artwork = cover;
     if (artwork) {
       info.artwork_png = artwork->png.data();
@@ -270,6 +287,7 @@ struct PSBackend {
   bool busy = false;
   std::unique_ptr<Request> pending;
   std::map<SetEntryId, std::vector<std::string>> entry_warnings;
+  playset::native::WaveformWorker waveforms;
   std::thread worker;
 
   PSBackend() : worker([this] { run(); }) {}
@@ -494,6 +512,10 @@ struct PSBackend {
       } catch (...) {}
     } catch (...) {}
     complete_request();
+    if (result->success) {
+      waveforms.set_source(reply.song.waveform_source);
+      if (request.set_command == PSSetCommandRemove) waveforms.remove_entry(request.entry_id);
+    }
     request.set_completion(request.context, result);
   }
 
@@ -563,6 +585,7 @@ struct PSBackend {
             });
           }
           reply.info.entry_id = id;
+          reply.waveform_source->entry_id = id;
           if (!pending_warnings.empty()) {
             auto node = pending_warnings.extract(0);
             node.key() = id;
@@ -583,6 +606,8 @@ struct PSBackend {
         } catch (...) {}
       } catch (...) {}
       complete_request();
+      if (result->status == PSLoadStatusLoaded || result->status == PSLoadStatusEmpty)
+        waveforms.set_source(reply.waveform_source);
       request->completion(request->context, result);
     }
   }
@@ -743,4 +768,15 @@ bool ps_backend_signal_levels(PSBackend *backend, PSSignalCompletion completion,
     request->context = context;
     return backend->submit(std::move(request));
   } catch (...) { return false; }
+}
+
+uint64_t ps_backend_waveform(PSBackend *backend, uint64_t entry_id,
+                             PSWaveformCompletion completion, void *context) {
+  if (!backend) return 0;
+  try { return backend->waveforms.submit(entry_id, completion, context); }
+  catch (...) { return 0; }
+}
+
+void ps_backend_cancel_waveform(PSBackend *backend, uint64_t request_id) {
+  if (backend) backend->waveforms.cancel(request_id);
 }
