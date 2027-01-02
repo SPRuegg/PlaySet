@@ -1,7 +1,7 @@
 #pragma once
 
 #include "audio/fingerprinting/stem_collection.hpp"
-#include "songs/song_timing.hpp"
+#include "songs/timing/song_timing.hpp"
 #include "songs/song_artwork.hpp"
 
 #include <cstddef>

@@ -85,7 +85,7 @@ Versions `1` through `3` remain valid without these fields. They cannot contain 
 
 ## Optional timing
 
-`SongConfigurationTiming` uses the point and section types from [SongTiming](../SongTiming.md). Each collection has its own `std::optional`, so a missing tempo map does not turn into a guessed tempo or prevent you from keeping sections.
+`SongConfigurationTiming` uses the point and section types from [SongTiming](../timing/SongTiming.md). Each collection has its own `std::optional`, so a missing tempo map does not turn into a guessed tempo or prevent you from keeping sections.
 
 ```cpp
 configuration.timing.tempo_map = std::vector<playset::TempoPoint>{

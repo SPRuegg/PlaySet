@@ -4,7 +4,7 @@
 
 ## Definition
 
-Declared in `src/songs/song_timing.hpp`:
+Declared in `src/songs/timing/song_timing.hpp`:
 
 ```cpp
 enum class TempoInterpolation { step, linear };
@@ -58,7 +58,7 @@ A time-signature point stores a numerator and denominator. For example, `7` and 
 
 A locator names a position, stored in both playback-relative beats and seconds. A section describes a range, with start and end positions in playback-relative seconds. Repeated names can belong to separate sections with separate IDs.
 
-Locators and sections can be empty when the source has no usable names. They do not have to begin at zero. [SongSections](../importing/timing/SongSections.md) explains how names and boundaries become sections.
+Locators and sections can be empty when the source has no usable names. They do not have to begin at zero. [SongSections](../../importing/timing/SongSections.md) explains how names and boundaries become sections.
 
 ## Example
 
@@ -77,6 +77,6 @@ Here, playback begins at 120 BPM in 4/4. At beat 16, the tempo changes to 90 BPM
 
 These structs hold values; they do not validate changes you make directly. The importer supplies ordered, finite positions, positive BPM, and supported time signatures. It limits each source timing event collection to 100,000 points.
 
-To keep tempo, time signatures, or sections in a saved configuration, use the independently optional collections in [SongConfiguration](configuration/SongConfiguration.md#optional-timing). These reuse the same point and section types without storing raw locators.
+To keep tempo, time signatures, or sections in a saved configuration, use the independently optional collections in [SongConfiguration](../configuration/SongConfiguration.md#optional-timing). These reuse the same point and section types without storing raw locators.
 
-Use [TempoMap](../importing/timing/TempoMap.md) when you need to convert between beats and seconds. It validates tempo points when you construct it.
+Use [TempoMap](../../importing/timing/TempoMap.md) when you need to convert between beats and seconds. It validates tempo points when you construct it.

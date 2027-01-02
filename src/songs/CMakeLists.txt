@@ -20,8 +20,8 @@ add_library(playset_songs STATIC
   configuration/song_configuration_reader.cpp
   configuration/song_configuration_validation.cpp
   configuration/song_configuration_metadata.cpp
-  song_configuration_timing_validation.cpp
-  song_configuration_timing.cpp
+  timing/song_configuration_timing_validation.cpp
+  timing/song_configuration_timing.cpp
   relinking/song_configuration_relink.cpp
   files/song_file.cpp
   files/macos/atomic_song_file.cpp

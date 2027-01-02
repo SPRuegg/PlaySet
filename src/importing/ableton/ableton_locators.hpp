@@ -2,7 +2,7 @@
 
 #include "ableton_document.hpp"
 #include "importing/timing/tempo_map.hpp"
-#include "songs/song_timing.hpp"
+#include "songs/timing/song_timing.hpp"
 
 #include <string>
 #include <vector>
