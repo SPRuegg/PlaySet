@@ -1,6 +1,6 @@
 #include "fixture_support.hpp"
 #include "audio/loading/stem_loader.hpp"
-#include "songs/song_configuration_relink.hpp"
+#include "songs/relinking/song_configuration_relink.hpp"
 
 #include <algorithm>
 #include <array>

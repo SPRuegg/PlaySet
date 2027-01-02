@@ -40,7 +40,7 @@ Use `ps_backend_relink()` with a `.plsong` file and a replacement stem folder wh
 ps_backend_relink(backend, saved_file, replacement_folder, completion, context);
 ```
 
-The backend copies both paths before returning and checks the replacement on its owning worker. Musical tracks are matched by their fingerprints, so filenames can change. Matching filenames help distinguish duplicate stems; unresolved assignments are rejected. Click and Guide are identified separately and must contain valid replacement audio. See [Song configuration relinking](../../songs/SongConfigurationRelink.md) for the full matching rules.
+The backend copies both paths before returning and checks the replacement on its owning worker. Musical tracks are matched by their fingerprints, so filenames can change. Matching filenames help distinguish duplicate stems; unresolved assignments are rejected. Click and Guide are identified separately and must contain valid replacement audio. See [Song configuration relinking](../../songs/relinking/SongConfigurationRelink.md) for the full matching rules.
 
 You receive the same `PSLoadResult` as Open. Success gives you the renamed tracks in their saved order, with their restored volume, mute, solo, and master settings. Playback starts stopped at the beginning, and the source in the summary remains the saved song file. The backend adds and activates a new set entry with the updated configuration, including the persistent IDs and replacement locations. Earlier entries stay in the set with their own settings.
 

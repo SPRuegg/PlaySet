@@ -4,7 +4,7 @@
 
 ## Definition
 
-Declared in `src/songs/song_configuration_relink.hpp`:
+Declared in `src/songs/relinking/song_configuration_relink.hpp`:
 
 ```cpp
 [[nodiscard]] SongConfiguration relink_song_configuration(
@@ -18,7 +18,7 @@ Link your target to `PlaySet::Songs`. This operation checks sources and returns 
 
 ```cpp
 #include "songs/files/song_file.hpp"
-#include "songs/song_configuration_relink.hpp"
+#include "songs/relinking/song_configuration_relink.hpp"
 
 const auto saved = playset::read_song_configuration(file);
 const auto relinked = playset::relink_song_configuration(saved, replacement_folder);
@@ -38,11 +38,11 @@ For example, if Bass and Piano have exchanged filenames, their saved settings st
 
 Separate files with identical digests remain separate tracks. Within a group of identical digests, exact matching filenames resolve the assignments first. If one saved track and one candidate remain, they can be paired. If several remain, relinking reports ambiguity instead of guessing which settings belong to which file. Keep enough original filenames to distinguish those tracks.
 
-These checks use the existing [sampled fingerprint policy](../audio/fingerprinting/StemFingerprint.md). They verify that sampled identity, rather than comparing every byte of the audio.
+These checks use the existing [sampled fingerprint policy](../../audio/fingerprinting/StemFingerprint.md). They verify that sampled identity, rather than comparing every byte of the audio.
 
 ## Replacing Click and Guide
 
-References follow the same [filename rules](../audio/fingerprinting/StemCollection.md#reference-tracks) used for fingerprint exclusions. Click, Click Track, and Click Group belong to the Click family. Guide, MD Cues, MD Custom, and MD My Voice belong to the Guide family. Case, whitespace, and trailing numbers are normalized when identifying the family.
+References follow the same [filename rules](../../audio/fingerprinting/StemCollection.md#reference-tracks) used for fingerprint exclusions. Click, Click Track, and Click Group belong to the Click family. Guide, MD Cues, MD Custom, and MD My Voice belong to the Guide family. Case, whitespace, and trailing numbers are normalized when identifying the family.
 
 References do not receive musical fingerprints. You can replace their audio, but every replacement must still open and meet the collection's format and sample-rate requirements. The number of references in each family must match the saved configuration.
 
@@ -52,7 +52,7 @@ A musical stem must keep a non-reference name. Renaming one to a reference name 
 
 ## Restoring playback
 
-Use `restore_relinked_song_configuration()` when you want both the updated configuration and playback ready to use. It is declared in `src/songs/song_configuration_relink_playback.hpp`:
+Use `restore_relinked_song_configuration()` when you want both the updated configuration and playback ready to use. It is declared in `src/songs/relinking/song_configuration_relink_playback.hpp`:
 
 ```cpp
 struct RelinkedSongConfiguration {
@@ -70,7 +70,7 @@ struct RelinkedSongConfiguration {
 Link this adapter through `PlaySet::SongPlayback`:
 
 ```cpp
-#include "songs/song_configuration_relink_playback.hpp"
+#include "songs/relinking/song_configuration_relink_playback.hpp"
 
 auto candidate = playset::restore_relinked_song_configuration(saved, replacement_folder);
 ```
@@ -93,4 +93,4 @@ Before opening the replacement readers, the operation records every file's ident
 
 Call this function on a control or worker thread, outside the audio callback. It performs blocking file access and fingerprint calculations.
 
-For terminal usage, see [Song relinking](../console/SongRelinking.md). You can supply the saved file and replacement folder at startup or use `relink` in an existing console. Neither command writes the new locations until you save.
+For terminal usage, see [Song relinking](../../console/SongRelinking.md). You can supply the saved file and replacement folder at startup or use `relink` in an existing console. Neither command writes the new locations until you save.

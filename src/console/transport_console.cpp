@@ -5,7 +5,7 @@
 #include "playback/transport/transport.hpp"
 #include "songs/playback/song_configuration_capture.hpp"
 #include "songs/playback/song_configuration_playback.hpp"
-#include "songs/song_configuration_relink_playback.hpp"
+#include "songs/relinking/song_configuration_relink_playback.hpp"
 #include "songs/files/song_file.hpp"
 
 #include <charconv>
