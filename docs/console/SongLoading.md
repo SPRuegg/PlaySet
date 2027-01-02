@@ -54,7 +54,7 @@ A missing or unreadable file, invalid configuration, unavailable stem folder, mi
 
 The current song keeps its settings, timing, sections, artwork, position, and remembered save destination when Open fails. A failed first Open does not establish a destination. Neither the rejected file nor its source audio is deleted or rewritten.
 
-The [restoration API](../songs/SongConfigurationPlayback.md) handles source verification and mixer restoration. Click and guide audio stays excluded from musical fingerprints, but those reference files must still be present and readable. Their replacements must use the song's format and sample rate.
+The [restoration API](../songs/playback/SongConfigurationPlayback.md) handles source verification and mixer restoration. Click and guide audio stays excluded from musical fingerprints, but those reference files must still be present and readable. Their replacements must use the song's format and sample rate.
 
 Reading, verification, and initial buffering run on the console's control thread. Open does not cache fingerprints between attempts.
 

@@ -1,4 +1,4 @@
-#include "songs/song_configuration_capture.hpp"
+#include "songs/playback/song_configuration_capture.hpp"
 #include "playback/transport/transport.hpp"
 #include "fixture_support.hpp"
 #include "importing/artwork_fixture.hpp"

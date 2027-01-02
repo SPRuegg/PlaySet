@@ -1,8 +1,8 @@
 #pragma once
 
 #include "audio/loading/stem_loader.hpp"
-#include "songs/song_artwork.hpp"
-#include "songs/song_timing.hpp"
+#include "songs/artwork/song_artwork.hpp"
+#include "songs/timing/song_timing.hpp"
 
 #include <filesystem>
 #include <optional>

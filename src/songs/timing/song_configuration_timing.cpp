@@ -1,6 +1,6 @@
-#include "song_configuration.hpp"
+#include "songs/configuration/song_configuration.hpp"
 
-#include "song_configuration_validation.hpp"
+#include "songs/configuration/song_configuration_validation.hpp"
 
 namespace playset {
 

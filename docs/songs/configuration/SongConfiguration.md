@@ -4,13 +4,13 @@
 
 You can turn a configuration into JSON with `serialize_song_configuration()` and read it back with `parse_song_configuration()`. Neither function reads audio, writes a file, or changes playback.
 
-To save or read a file on disk, use the [song file functions](SongFile.md).
+To save or read a file on disk, use the [song file functions](../files/SongFile.md).
 
-To verify its stems and restore the mixer into stopped playback, use [restore_song_configuration()](SongConfigurationPlayback.md).
+To verify its stems and restore the mixer into stopped playback, use [restore_song_configuration()](../playback/SongConfigurationPlayback.md).
 
 ## Using the module
 
-Link your target to `PlaySet::Songs` and include `songs/song_configuration.hpp`:
+Link your target to `PlaySet::Songs` and include `songs/configuration/song_configuration.hpp`:
 
 ```cpp
 const std::string text = playset::serialize_song_configuration(configuration);
@@ -18,7 +18,7 @@ const std::string text = playset::serialize_song_configuration(configuration);
 
 You supply a complete `SongConfiguration`. The function validates its fields and returns JSON with two-space indentation and a final newline. Calling it again with the same configuration returns the same text. If validation fails, it throws `std::invalid_argument` instead of returning part of a document.
 
-The `PlaySet::Songs` target uses the audio module's fingerprint types. It does not depend on playback or the console. Its JSON library stays behind this interface, so your calling code works with ordinary C++ structs and strings. To build a configuration from a loaded transport, use the separate [SongConfigurationCapture](SongConfigurationCapture.md) adapter.
+The `PlaySet::Songs` target uses the audio module's fingerprint types. It does not depend on playback or the console. Its JSON library stays behind this interface, so your calling code works with ordinary C++ structs and strings. To build a configuration from a loaded transport, use the separate [SongConfigurationCapture](../playback/SongConfigurationCapture.md) adapter.
 
 ## Reading JSON
 
@@ -36,7 +36,7 @@ Digest text must contain exactly 64 lowercase hexadecimal characters. Reading co
 
 ## What you store
 
-Declared in `src/songs/song_configuration.hpp`:
+Declared in `src/songs/configuration/song_configuration.hpp`:
 
 | C++ field | JSON field | What it keeps |
 | --- | --- | --- |
@@ -85,7 +85,7 @@ Versions `1` through `3` remain valid without these fields. They cannot contain 
 
 ## Optional timing
 
-`SongConfigurationTiming` uses the point and section types from [SongTiming](SongTiming.md). Each collection has its own `std::optional`, so a missing tempo map does not turn into a guessed tempo or prevent you from keeping sections.
+`SongConfigurationTiming` uses the point and section types from [SongTiming](../timing/SongTiming.md). Each collection has its own `std::optional`, so a missing tempo map does not turn into a guessed tempo or prevent you from keeping sections.
 
 ```cpp
 configuration.timing.tempo_map = std::vector<playset::TempoPoint>{
@@ -144,13 +144,13 @@ const auto timing = playset::restore_song_timing(configuration.timing);
 
 You receive `std::nullopt` when no timing collection was supplied. Otherwise, the returned value holds independent copies of the available points and sections. Missing collections appear as empty vectors in this runtime view; no tempo, meter, section, or raw locator is invented. Invalid values throw `std::invalid_argument`.
 
-Keep the configuration alongside that view when saving again. It remembers whether a collection was omitted or explicitly empty. [SongConfigurationCapture](SongConfigurationCapture.md#keeping-imported-timing) keeps that distinction when you continue a saved configuration and capture new mixer settings.
+Keep the configuration alongside that view when saving again. It remembers whether a collection was omitted or explicitly empty. [SongConfigurationCapture](../playback/SongConfigurationCapture.md#keeping-imported-timing) keeps that distinction when you continue a saved configuration and capture new mixer settings.
 
 For imported `SongTiming`, `capture_song_timing()` copies its nonempty tempo, time-signature, and section collections into `SongConfigurationTiming`. Empty runtime collections are left out, and raw locators are not copied. Both helpers are part of `PlaySet::Songs` and do not access audio or change playback.
 
 ## Optional artwork
 
-Version `3` lets you keep a cover image inside the configuration. Set `artwork` to a [SongArtwork](SongArtwork.md) containing the normalized PNG bytes and their matching dimensions. Leave it unset when the song has no cover.
+Version `3` lets you keep a cover image inside the configuration. Set `artwork` to a [SongArtwork](../artwork/SongArtwork.md) containing the normalized PNG bytes and their matching dimensions. Leave it unset when the song has no cover.
 
 The JSON representation has four required fields:
 
@@ -194,9 +194,9 @@ Volume, mute, and solo are stored independently. A volume of `0` does not turn o
 
 Click and guide references remain in `tracks` with their filenames, IDs, and mixer settings. Their individual `fingerprint` is `null`, because they did not contribute to the collection identity. Musical stems carry their individual version and digest.
 
-Use the [collection's reference policy](../audio/fingerprinting/StemCollection.md#reference-tracks) when preparing that association. The serializer does not classify filenames or calculate fingerprints. It checks that the collection's `stemCount` equals the number of tracks carrying individual fingerprints, with at least one included stem.
+Use the [collection's reference policy](../../audio/fingerprinting/StemCollection.md#reference-tracks) when preparing that association. The serializer does not classify filenames or calculate fingerprints. It checks that the collection's `stemCount` equals the number of tracks carrying individual fingerprints, with at least one included stem.
 
-Both collection and individual fingerprints store their version explicitly. Digests are written as 64 lowercase hexadecimal characters. Their [sampling limits](../audio/fingerprinting/StemFingerprint.md#cost-and-limits) still apply.
+Both collection and individual fingerprints store their version explicitly. Digests are written as 64 lowercase hexadecimal characters. Their [sampling limits](../../audio/fingerprinting/StemFingerprint.md#cost-and-limits) still apply.
 
 ## JSON shape
 

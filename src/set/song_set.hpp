@@ -1,6 +1,6 @@
 #pragma once
 
-#include "songs/song_configuration_playback.hpp"
+#include "songs/playback/song_configuration_playback.hpp"
 
 #include <cstddef>
 #include <cstdint>

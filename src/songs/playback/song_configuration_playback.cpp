@@ -1,6 +1,6 @@
 #include "song_configuration_playback.hpp"
 
-#include "song_configuration_validation.hpp"
+#include "songs/configuration/song_configuration_validation.hpp"
 #include "song_mixer_restore.hpp"
 #include "audio/fingerprinting/macos/fingerprint_source.hpp"
 

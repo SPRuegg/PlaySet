@@ -2,11 +2,11 @@
 
 `SongConfigurationCapture` lets you capture a loaded song's source references and requested mixer settings while keeping its supplied name, key, timing, and artwork. Keep one capture object for the configuration you are working on, and call `capture()` whenever you need its current values without changing playback.
 
-It produces a [SongConfiguration](SongConfiguration.md) in memory. It does not write a file or start playback.
+It produces a [SongConfiguration](../configuration/SongConfiguration.md) in memory. It does not write a file or start playback.
 
 ## Definition
 
-Declared in `src/songs/song_configuration_capture.hpp`:
+Declared in `src/songs/playback/song_configuration_capture.hpp`:
 
 ```cpp
 class SongConfigurationCapture {
@@ -22,12 +22,12 @@ public:
 };
 ```
 
-The implementation lives in `src/songs/song_configuration_capture.cpp`. Link your target to `PlaySet::SongCapture` to use it. That adapter connects the configuration format to playback; the `PlaySet::Songs` format target remains usable without a transport.
+The implementation lives in `src/songs/playback/song_configuration_capture.cpp`. Link your target to `PlaySet::SongCapture` to use it. That adapter connects the configuration format to playback; the `PlaySet::Songs` format target remains usable without a transport.
 
 ## Creating a capture object
 
 ```cpp
-#include "songs/song_configuration_capture.hpp"
+#include "songs/playback/song_configuration_capture.hpp"
 #include "playback/transport/transport.hpp"
 
 playset::SongConfigurationCapture capture(transport, "/Tracks/Song/Stems");
@@ -71,7 +71,7 @@ You can do this with a freshly captured configuration as well as one read from d
 
 The capture object keeps its own copies. Changing the supplied configuration or an earlier result does not change later captures. Each capture keeps the exact text alongside your current mixer settings; it does not infer a name from the folder, identify a key from the audio, or transpose anything.
 
-Creating a capture from only a transport and stem folder starts without a name or key. Continuing an older configuration without those fields keeps them absent. Invalid supplied text is rejected when you construct the capture, without replacing or restarting playback. The [configuration format](SongConfiguration.md#optional-name-and-key) describes the text rules and limits.
+Creating a capture from only a transport and stem folder starts without a name or key. Continuing an older configuration without those fields keeps them absent. Invalid supplied text is rejected when you construct the capture, without replacing or restarting playback. The [configuration format](../configuration/SongConfiguration.md#optional-name-and-key) describes the text rules and limits.
 
 ## Keeping imported timing
 
@@ -118,9 +118,9 @@ The source bindings stay tied to the loaded tracks. Adding another file to the f
 
 For a new configuration, the first successful capture establishes the expected collection and individual fingerprints. For a restored configuration, those values come from the saved document. Each call recalculates the fingerprints for those same loaded source paths and rejects a collection mismatch or a changed per-track assignment. It does not reuse a cached hash without checking the sources again.
 
-Each included track receives its individual fingerprint by source path, so identical audio in separate files keeps separate track records and settings. Click and guide references follow the [collection exclusion rules](../audio/fingerprinting/StemCollection.md#reference-tracks): they carry `null` individual fingerprints and do not affect collection identity when their audio changes. Those excluded reference files are not revalidated by capture.
+Each included track receives its individual fingerprint by source path, so identical audio in separate files keeps separate track records and settings. Click and guide references follow the [collection exclusion rules](../../audio/fingerprinting/StemCollection.md#reference-tracks): they carry `null` individual fingerprints and do not affect collection identity when their audio changes. Those excluded reference files are not revalidated by capture.
 
-A missing, unreadable, invalid, or changing included source makes capture throw. A sampled mismatch also throws instead of silently adopting different musical stems as the same configuration. These checks have the same [sampling limits](../audio/fingerprinting/StemFingerprint.md#cost-and-limits) as the fingerprint API.
+A missing, unreadable, invalid, or changing included source makes capture throw. A sampled mismatch also throws instead of silently adopting different musical stems as the same configuration. These checks have the same [sampling limits](../../audio/fingerprinting/StemFingerprint.md#cost-and-limits) as the fingerprint API.
 
 An unsuccessful capture returns no partial configuration, does not establish a new expected fingerprint, and does not change the song ID or mixer settings. You can fix the source problem and try the same capture object again.
 

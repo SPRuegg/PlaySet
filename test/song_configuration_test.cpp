@@ -1,4 +1,4 @@
-#include "songs/song_configuration.hpp"
+#include "songs/configuration/song_configuration.hpp"
 
 #include <nlohmann/json.hpp>
 

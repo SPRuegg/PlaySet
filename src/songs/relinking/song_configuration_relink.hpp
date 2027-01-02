@@ -1,6 +1,6 @@
 #pragma once
 
-#include "song_configuration.hpp"
+#include "songs/configuration/song_configuration.hpp"
 
 namespace playset {
 

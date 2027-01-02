@@ -28,7 +28,7 @@ The console checks the replacement before adopting it. If anything fails, you ke
 
 Musical stems can have new filenames. Their fingerprints determine which saved track each file belongs to. If several stems have the same fingerprint, matching filenames help keep them separate. If the remaining assignments are ambiguous, you get an error instead of settings being assigned arbitrarily.
 
-Click and Guide are matched separately and must keep recognizable reference names. You can replace their audio, provided it meets the loader's requirements and the assignment is unambiguous. See [Song configuration relinking](../songs/SongConfigurationRelink.md) for the matching rules and supported reference names.
+Click and Guide are matched separately and must keep recognizable reference names. You can replace their audio, provided it meets the loader's requirements and the assignment is unambiguous. See [Song configuration relinking](../songs/relinking/SongConfigurationRelink.md) for the matching rules and supported reference names.
 
 ## Saving the new locations
 

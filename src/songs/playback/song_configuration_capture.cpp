@@ -1,7 +1,7 @@
 #include "song_configuration_capture.hpp"
 
 #include "macos/song_id.hpp"
-#include "song_configuration_validation.hpp"
+#include "songs/configuration/song_configuration_validation.hpp"
 #include "playback/transport/transport.hpp"
 
 #include <map>

@@ -1,6 +1,6 @@
 #pragma once
 
-#include "songs/song_timing.hpp"
+#include "songs/timing/song_timing.hpp"
 
 #include <span>
 #include <vector>
