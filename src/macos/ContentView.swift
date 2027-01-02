@@ -22,9 +22,9 @@ struct ContentView: View {
                 WorkspaceStyle.setDivider
                     .frame(height: WorkspaceStyle.dividerHeight)
 
-                WorkspaceStyle.trackBackground
+                TrackSection(workspace: workspace)
                     .frame(height: trackHeight)
-                    .overlay { SongOpeningView(workspace: workspace) }
+                    .background(WorkspaceStyle.trackBackground)
                     .accessibilityIdentifier("track-section")
 
                 WorkspaceStyle.mixerDivider

@@ -43,6 +43,8 @@ struct Snapshot {
   std::vector<uint8_t> artwork;
   uint32_t width = 0, height = 0;
   size_t tempos = 0, meters = 0, sections = 0;
+  std::vector<SongSection> section_values;
+  bool grid_available = false;
   std::thread::id thread;
 
   explicit Snapshot(const PSLoadResult &result) : status(result.status), thread(std::this_thread::get_id()) {
@@ -73,6 +75,11 @@ struct Snapshot {
     tempos = song.tempo_point_count;
     meters = song.time_signature_count;
     sections = song.section_count;
+    grid_available = song.timing_grid != nullptr;
+    for (size_t i = 0; i < song.section_count; ++i) {
+      const auto &section = song.sections[i];
+      section_values.push_back({section.id, section.name, section.start_seconds, section.end_seconds});
+    }
   }
 };
 
@@ -856,6 +863,14 @@ void timing() {
     require(result.status == PSLoadStatusLoaded && result.stopped && result.error.empty() &&
         result.tempos == ((selection & 1) ? 2U : 0U) && result.meters == ((selection & 2) ? 2U : 0U) &&
         result.sections == ((selection & 4) ? 2U : 0U), "Saved optional timing was lost or inherited from the previous song");
+    require(result.grid_available == ((selection & 3) == 3), "Native grid invented missing timing or depended on sections");
+    if (selection & 4) {
+      require(result.section_values[0].id == "section-7" && result.section_values[1].id == "section-2" &&
+              result.section_values[0].name == "Verse" && result.section_values[1].name == "Verse" &&
+              result.section_values[0].start_seconds == 0 && result.section_values[0].end_seconds == 0.5 &&
+              result.section_values[1].start_seconds == 0.5 && result.section_values[1].end_seconds == 1,
+              "Section identities, repeated names, order, or playback-relative boundaries changed");
+    } else require(result.section_values.empty(), "Absent sections were invented");
   }
   auto invalid = serialize_song_configuration(timed);
   const auto interpolation = invalid.find("\"linear\"");
@@ -1428,6 +1443,301 @@ void admission() {
   require(copied.status == PSLoadStatusLoaded && copied.names.front() == "Bass",
       "Queued request did not own its input paths");
 }
+
+struct WaveformReply {
+  PSWaveformStatus status;
+  uint64_t entry_id;
+  double sample_rate, peak;
+  bool from_cache;
+  int64_t frames, frames_per_bucket;
+  std::vector<PSWaveformBucket> buckets;
+  std::string error;
+  std::thread::id thread;
+
+  explicit WaveformReply(const PSWaveformResult &result)
+      : status(result.status), entry_id(result.entry_id), sample_rate(result.sample_rate),
+        peak(result.peak), from_cache(result.from_cache), frames(result.total_frames), frames_per_bucket(result.frames_per_bucket),
+        error(result.error ? result.error : ""), thread(std::this_thread::get_id()) {
+    for (size_t i = 0; i < result.bucket_count; ++i) buckets.push_back(result.buckets[i]);
+  }
+};
+
+struct WaveformCompletion {
+  std::promise<WaveformReply> promise;
+  std::shared_future<void> release;
+  static void receive(void *context, const PSWaveformResult *result) {
+    std::unique_ptr<WaveformCompletion> completion(static_cast<WaveformCompletion *>(context));
+    try { completion->promise.set_value(WaveformReply(*result)); }
+    catch (...) { completion->promise.set_exception(std::current_exception()); }
+    if (completion->release.valid()) completion->release.wait();
+  }
+};
+
+struct ReleaseWaveformCallback {
+  std::promise<void> promise;
+  bool released = false;
+  void release() {
+    if (!released) { released = true; promise.set_value(); }
+  }
+  ~ReleaseWaveformCallback() { release(); }
+};
+
+std::pair<uint64_t, std::future<WaveformReply>> start_waveform(
+    PSBackend *backend, uint64_t entry, std::shared_future<void> release = {}) {
+  auto completion = std::make_unique<WaveformCompletion>();
+  completion->release = std::move(release);
+  auto result = completion->promise.get_future();
+  const auto id = ps_backend_waveform(backend, entry, WaveformCompletion::receive, completion.get());
+  require(id != 0, "Waveform request was not accepted");
+  completion.release();
+  return {id, std::move(result)};
+}
+
+WaveformReply wait_waveform(std::future<WaveformReply> future) {
+  require(future.wait_for(10s) == std::future_status::ready, "Waveform request did not complete");
+  return future.get();
+}
+
+WaveformReply waveform(PSBackend *backend, uint64_t entry) {
+  auto request = start_waveform(backend, entry);
+  return wait_waveform(std::move(request.second));
+}
+
+void waveform_data(const fs::path &fixtures) {
+  for (const auto &name : {"tone.m4a", "tone-alac.m4a"}) {
+    auto session = backend();
+    const auto song = open(session.get(), {fixtures / name});
+    const auto result = waveform(session.get(), song.entry_id);
+    require(result.status == PSWaveformStatusReady && result.entry_id == song.entry_id &&
+            result.sample_rate == song.sample_rate && result.frames / result.sample_rate == song.duration &&
+            result.peak > 0.2 && !result.buckets.empty(), "Compressed waveform lost source audio or entry identity");
+  }
+  TempFolder folder;
+  write_pcm_wav(folder.path / "Piano.wav", 48000, 1, 16, 48001);
+  auto session = backend();
+  const auto song = open(session.get(), {folder.path});
+  const auto original = waveform(session.get(), song.entry_id);
+  require(original.status == PSWaveformStatusReady && original.frames == 48001 &&
+          original.frames_per_bucket == 256 && original.peak == 0.25, "Waveform summary does not match its source");
+  require(volume(session.get(), 0, 0).success && volume(session.get(), 0).success &&
+          mixer(session.get(), PSTrackMixerCommandMute, 0, true).success,
+          "Could not silence the source for waveform testing");
+  require(playback(session.get(), PSPlaybackCommandPlay).success, "Could not start waveform test playback");
+  advance_native_output(1000);
+  const auto before = playback(session.get(), PSPlaybackCommandInspect);
+  const auto silent = waveform(session.get(), song.entry_id);
+  const auto after = playback(session.get(), PSPlaybackCommandInspect);
+  require(silent.peak == original.peak && silent.buckets.size() == original.buckets.size(),
+          "Mixer settings changed the source waveform");
+  for (size_t i = 0; i < silent.buckets.size(); ++i)
+    require(silent.buckets[i].minimum == original.buckets[i].minimum &&
+            silent.buckets[i].maximum == original.buckets[i].maximum, "Waveform changed after muting playback");
+  require(after.state.status == PSPlaybackStatusPlaying && after.state.position_seconds == before.state.position_seconds,
+          "Waveform preparation changed playback state or source position");
+  require(silent.thread != after.thread && silent.thread != std::this_thread::get_id(),
+          "Waveform preparation occupied the control or caller thread");
+}
+
+void waveform_failures() {
+  auto session = backend();
+  require(ps_backend_waveform(nullptr, 1, WaveformCompletion::receive, nullptr) == 0 &&
+          ps_backend_waveform(session.get(), 0, WaveformCompletion::receive, nullptr) == 0 &&
+          ps_backend_waveform(session.get(), 1, nullptr, nullptr) == 0, "Invalid waveform admission succeeded");
+  require(waveform(session.get(), 1).status == PSWaveformStatusFailed, "Empty backend invented a waveform");
+  TempFolder folder;
+  const auto source = folder.path / "Piano.wav";
+  write_pcm_wav(source, 48000, 1, 16, 48000);
+  const auto first = open(session.get(), {source});
+  const auto second = open(session.get(), {source});
+  require(waveform(session.get(), first.entry_id).status == PSWaveformStatusFailed,
+          "An inactive entry was treated as the active waveform source");
+  fs::remove(source);
+  const auto failed = waveform(session.get(), second.entry_id);
+  require(failed.status == PSWaveformStatusFailed && failed.buckets.empty() && !failed.error.empty(),
+          "A missing waveform source returned partial or successful data");
+  const auto current = inspect(session.get());
+  require(current.entry_id == second.entry_id && current.stopped && current.volumes == second.volumes,
+          "A failed waveform request changed the current song");
+}
+
+void waveform_concurrent() {
+  TempFolder folder;
+  write_pcm_wav(folder.path / "Piano.wav", 48000, 1, 16, 48000);
+  auto session = backend();
+  ReleaseWaveformCallback release;
+  const auto first = open(session.get(), {folder.path});
+  auto held = start_waveform(session.get(), first.entry_id, release.promise.get_future().share());
+  require(wait_waveform(std::move(held.second)).status == PSWaveformStatusReady, "Could not hold the waveform callback");
+  require(volume(session.get(), 0.5, 0).success && playback(session.get(), PSPlaybackCommandPlay).success,
+          "A waveform callback blocked control requests");
+  const auto second = open(session.get(), {folder.path});
+  require(second.entry_id != first.entry_id && second.stopped, "A waveform callback blocked song switching");
+  auto queued = start_waveform(session.get(), second.entry_id);
+  auto rejected = std::make_unique<WaveformCompletion>();
+  const auto excess = ps_backend_waveform(session.get(), second.entry_id, WaveformCompletion::receive, rejected.get());
+  if (excess != 0) rejected.release();
+  require(excess == 0, "Multiple pending waveform requests were accepted");
+  ps_backend_cancel_waveform(session.get(), held.first);
+  release.release();
+  const auto result = wait_waveform(std::move(queued.second));
+  require(result.status == PSWaveformStatusReady && result.entry_id == second.entry_id,
+          "An old cancellation affected the next request or results lost their entry ID");
+}
+
+void waveform_cancellation(bool switch_song) {
+  TempFolder folder;
+  write_pcm_wav(folder.path / "Piano.wav", 48000, 1, 16, 48000);
+  auto session = backend();
+  ReleaseWaveformCallback release;
+  const auto first = open(session.get(), {folder.path});
+  auto held = start_waveform(session.get(), first.entry_id, release.promise.get_future().share());
+  (void)wait_waveform(std::move(held.second));
+  auto queued = start_waveform(session.get(), first.entry_id);
+  auto active = first.entry_id;
+  if (switch_song) active = open(session.get(), {folder.path}).entry_id;
+  else ps_backend_cancel_waveform(session.get(), queued.first);
+  release.release();
+  const auto result = wait_waveform(std::move(queued.second));
+  require(result.status == PSWaveformStatusCancelled && result.entry_id == first.entry_id &&
+          result.buckets.empty() && result.error.empty(), "Cancellation published stale or partial waveform data");
+  require(waveform(session.get(), active).status == PSWaveformStatusReady, "Cancellation left waveform admission blocked");
+}
+
+void waveform_cache_reuse() {
+  TempFolder folder;
+  auto session = backend();
+  std::vector<uint64_t> entries;
+  for (unsigned i = 0; i < 6; ++i) {
+    const auto path = folder.path / ("Stem" + std::to_string(i) + ".wav");
+    write_pcm_wav(path, 48000, 1, 16, 48000);
+    const auto entry = open(session.get(), {path});
+    entries.push_back(entry.entry_id);
+    const auto initial = waveform(session.get(), entry.entry_id);
+    require(initial.status == PSWaveformStatusReady && !initial.from_cache, "A new source was not scanned");
+  }
+  for (const auto id : entries) {
+    require(set_request(session.get(), PSSetCommandActivate, id).success, "Could not reactivate a cached entry");
+    const auto cached = waveform(session.get(), id);
+    require(cached.status == PSWaveformStatusReady && cached.from_cache && cached.entry_id == id && cached.peak == 0.25,
+            "Switching evicted or recalculated an unchanged set entry's waveform");
+  }
+  const auto active = entries.back();
+  require(volume(session.get(), 0, 0).success && volume(session.get(), 0).success &&
+          mixer(session.get(), PSTrackMixerCommandMute, 0, true).success &&
+          mixer(session.get(), PSTrackMixerCommandSolo, 0, true).success,
+          "Could not change cached song's mixer");
+  require(waveform(session.get(), active).from_cache, "Mixer controls invalidated source waveform data");
+  const auto duplicate = open(session.get(), {folder.path / "Stem5.wav"});
+  const auto reused = waveform(session.get(), duplicate.entry_id);
+  require(reused.status == PSWaveformStatusReady && reused.from_cache && reused.entry_id == duplicate.entry_id &&
+          duplicate.entry_id != active && duplicate.volumes[0] == 1,
+          "Repeated sources did not share a waveform or lost their independent entry identity and settings");
+}
+
+void waveform_cache_sources() {
+  TempFolder folder;
+  const auto path = folder.path / "Piano.wav";
+  write_pcm_wav(path, 48000, 1, 16, 48000);
+  auto session = backend();
+  const auto song = open(session.get(), {path});
+  require(!waveform(session.get(), song.entry_id).from_cache, "Initial waveform did not scan");
+  const auto modified = fs::last_write_time(path);
+  {
+    std::fstream audio(path, std::ios::binary | std::ios::in | std::ios::out);
+    audio.seekp(44);
+    audio.put('\0');
+    audio.put('\x60');
+    require(bool(audio), "Could not change waveform fixture");
+  }
+  fs::last_write_time(path, modified);
+  const auto changed = waveform(session.get(), song.entry_id);
+  require(changed.status == PSWaveformStatusReady && !changed.from_cache && changed.peak == 0.75,
+          "Same-size edits with restored modification times reused stale waveform data");
+  require(waveform(session.get(), song.entry_id).from_cache, "Freshly scanned source was not retained");
+  const auto replacement = folder.path / "replacement.wav";
+  write_pcm_wav(replacement, 48000, 1, 16, 48000);
+  fs::last_write_time(replacement, modified);
+  fs::rename(replacement, path);
+  const auto replaced = waveform(session.get(), song.entry_id);
+  require(replaced.status == PSWaveformStatusReady && !replaced.from_cache && replaced.peak == 0.25,
+          "Source replacement reused an older file's waveform");
+  fs::remove(path);
+  require(waveform(session.get(), song.entry_id).status == PSWaveformStatusFailed,
+          "A cache hit concealed a missing source");
+  write_pcm_wav(path, 48000, 1, 16, 48000);
+  const auto restored = waveform(session.get(), song.entry_id);
+  require(restored.status == PSWaveformStatusReady && !restored.from_cache,
+          "A failed source verification was retained as a successful cached result");
+  write_pcm_wav(path, 48000, 1, 16, 96000);
+  require(waveform(session.get(), song.entry_id).status == PSWaveformStatusFailed,
+          "Cache validation accepted changed source attributes");
+  const auto longer = open(session.get(), {path});
+  const auto updated = waveform(session.get(), longer.entry_id);
+  require(updated.status == PSWaveformStatusReady && !updated.from_cache && updated.frames == 96000,
+          "Updated source metadata reused the earlier source timeline");
+}
+
+void waveform_cache_lifetime() {
+  TempFolder folder;
+  const auto first_path = folder.path / "First.wav";
+  const auto other_path = folder.path / "Other.wav";
+  write_pcm_wav(first_path, 48000, 1, 16, 48000);
+  write_pcm_wav(other_path, 48000, 1, 16, 48000);
+  auto session = backend();
+  const auto first = open(session.get(), {first_path});
+  (void)waveform(session.get(), first.entry_id);
+  const auto other = open(session.get(), {other_path});
+  (void)waveform(session.get(), other.entry_id);
+  require(set_request(session.get(), PSSetCommandRemove, first.entry_id).success, "Could not remove inactive cached entry");
+  const auto reopened = open(session.get(), {first_path});
+  require(!waveform(session.get(), reopened.entry_id).from_cache, "Removing the last source owner retained its waveform");
+  const auto duplicate = open(session.get(), {first_path});
+  require(waveform(session.get(), duplicate.entry_id).from_cache, "Duplicate entry did not share its source overview");
+  require(set_request(session.get(), PSSetCommandRemove, reopened.entry_id).success,
+          "Could not remove one shared waveform owner");
+  require(waveform(session.get(), duplicate.entry_id).from_cache, "Removing one entry discarded another entry's waveform");
+  require(set_request(session.get(), PSSetCommandRemove, duplicate.entry_id).success,
+          "Could not remove the stopped active waveform owner");
+  const auto fresh = open(session.get(), {first_path});
+  require(!waveform(session.get(), fresh.entry_id).from_cache, "Removed sources leaked into later cache lookups");
+  require(set_request(session.get(), PSSetCommandActivate, other.entry_id).success &&
+          waveform(session.get(), other.entry_id).from_cache, "Unrelated removal discarded a retained song's waveform");
+}
+
+void waveform_cache_cancellation() {
+  TempFolder folder;
+  const auto first_path = folder.path / "First.wav";
+  const auto second_path = folder.path / "Second.wav";
+  write_pcm_wav(first_path, 48000, 1, 16, 48000);
+  write_pcm_wav(second_path, 48000, 1, 16, 48000);
+  auto session = backend();
+  ReleaseWaveformCallback release;
+  const auto first = open(session.get(), {first_path});
+  auto held = start_waveform(session.get(), first.entry_id, release.promise.get_future().share());
+  (void)wait_waveform(std::move(held.second));
+  const auto second = open(session.get(), {second_path});
+  auto queued = start_waveform(session.get(), second.entry_id);
+  ps_backend_cancel_waveform(session.get(), queued.first);
+  release.release();
+  require(wait_waveform(std::move(queued.second)).status == PSWaveformStatusCancelled,
+          "A cancelled cache miss published a waveform");
+  const auto retried = waveform(session.get(), second.entry_id);
+  require(retried.status == PSWaveformStatusReady && !retried.from_cache,
+          "A cancelled scan was published into the cache");
+}
+
+void waveform_shutdown() {
+  TempFolder folder;
+  write_pcm_wav(folder.path / "Piano.wav", 48000, 1, 16, 48000);
+  auto session = backend();
+  const auto song = open(session.get(), {folder.path});
+  auto request = start_waveform(session.get(), song.entry_id);
+  session.reset();
+  const auto result = wait_waveform(std::move(request.second));
+  require(result.status == PSWaveformStatusReady || result.status == PSWaveformStatusCancelled,
+          "Shutdown abandoned accepted waveform work");
+}
+
 } // namespace
 
 int main(int argc, char **argv) {
@@ -1454,6 +1764,16 @@ int main(int argc, char **argv) {
     else if (name == "track_mixer_failures") track_mixer_failures();
     else if (name == "master_mute") master_mute_controls();
     else if (name == "signals") signal_readings();
+    else if (name == "waveform") waveform_data(argv[2]);
+    else if (name == "waveform_failures") waveform_failures();
+    else if (name == "waveform_concurrent") waveform_concurrent();
+    else if (name == "waveform_cancel") waveform_cancellation(false);
+    else if (name == "waveform_switch_cancel") waveform_cancellation(true);
+    else if (name == "waveform_shutdown") waveform_shutdown();
+    else if (name == "waveform_cache_reuse") waveform_cache_reuse();
+    else if (name == "waveform_cache_sources") waveform_cache_sources();
+    else if (name == "waveform_cache_lifetime") waveform_cache_lifetime();
+    else if (name == "waveform_cache_cancellation") waveform_cache_cancellation();
     else throw std::invalid_argument("Unknown backend test case");
   } catch (const std::exception &error) {
     std::cerr << error.what() << '\n';

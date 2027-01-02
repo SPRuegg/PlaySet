@@ -2,7 +2,7 @@ if(NOT APPLE)
   message(FATAL_ERROR "The macOS application target requires macOS.")
 endif()
 
-add_library(playset_native_backend SHARED backend/song_backend.cpp)
+add_library(playset_native_backend SHARED backend/song_backend.cpp backend/waveform_worker.cpp backend/timing_grid.cpp)
 target_link_libraries(playset_native_backend PRIVATE PlaySet::Importing PlaySet::Set)
 target_include_directories(playset_native_backend PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/backend")
 set_target_properties(playset_native_backend PROPERTIES
@@ -108,8 +108,14 @@ set(PLAYSET_MACOS_SOURCES
   "${CMAKE_CURRENT_SOURCE_DIR}/backend/SongBackend.swift"
   "${CMAKE_CURRENT_SOURCE_DIR}/backend/SetEntries.swift"
   "${CMAKE_CURRENT_SOURCE_DIR}/backend/SignalReadings.swift"
+  "${CMAKE_CURRENT_SOURCE_DIR}/backend/SongWaveform.swift"
+  "${CMAKE_CURRENT_SOURCE_DIR}/backend/SongTimingGrid.swift"
   "${CMAKE_CURRENT_SOURCE_DIR}/SongWorkspace.swift"
-  "${CMAKE_CURRENT_SOURCE_DIR}/SongOpeningView.swift"
+  "${CMAKE_CURRENT_SOURCE_DIR}/LiveSetSelectionView.swift"
+  "${CMAKE_CURRENT_SOURCE_DIR}/track/TrackSection.swift"
+  "${CMAKE_CURRENT_SOURCE_DIR}/track/TrackTimeline.swift"
+  "${CMAKE_CURRENT_SOURCE_DIR}/track/SectionFrame.swift"
+  "${CMAKE_CURRENT_SOURCE_DIR}/track/WaveformDrawing.swift"
   "${CMAKE_CURRENT_SOURCE_DIR}/set/SetSection.swift"
   "${CMAKE_CURRENT_SOURCE_DIR}/set/SongTile.swift"
   "${CMAKE_CURRENT_SOURCE_DIR}/set/SongReorder.swift"
