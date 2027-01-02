@@ -4,7 +4,7 @@
 
 ## Definition
 
-Declared in `src/songs/song_configuration_playback.hpp`:
+Declared in `src/songs/playback/song_configuration_playback.hpp`:
 
 ```cpp
 [[nodiscard]] std::unique_ptr<Transport> restore_song_configuration(
@@ -19,20 +19,20 @@ Link your target to `PlaySet::SongPlayback`. This adapter connects the song form
 ## Loading a saved configuration
 
 ```cpp
-#include "songs/song_file.hpp"
-#include "songs/song_configuration_playback.hpp"
+#include "songs/files/song_file.hpp"
+#include "songs/playback/song_configuration_playback.hpp"
 
 const auto configuration = playset::read_song_configuration(file);
 auto transport = playset::restore_song_configuration(configuration);
 ```
 
-Reading checks the document first. Restoration then resolves `stemFolder` and opens the audio directly inside that folder using [prepare_stems()](../audio/loading/PreparedSong.md#example). Every saved track must be present, and the folder's WAV or M4A track list must match the configuration. Unrelated files with other extensions are ignored.
+Reading checks the document first. Restoration then resolves `stemFolder` and opens the audio directly inside that folder using [prepare_stems()](../../audio/loading/PreparedSong.md#example). Every saved track must be present, and the folder's WAV or M4A track list must match the configuration. Unrelated files with other extensions are ignored.
 
-That is the default `SongSourceScope::complete_folder` behavior. When restoring an in-memory selection, you can pass `SongSourceScope::configured_tracks` as the fourth argument instead. It opens only the filenames recorded in the configuration and leaves other files out. [SongSet](../set/SongSetPlayback.md) uses this scope so an entry can return to its chosen stems without rediscovering the folder. Both scopes check every selected source, its fingerprint, and whether its file changed during preparation. An unsupported scope value is rejected.
+That is the default `SongSourceScope::complete_folder` behavior. When restoring an in-memory selection, you can pass `SongSourceScope::configured_tracks` as the fourth argument instead. It opens only the filenames recorded in the configuration and leaves other files out. [SongSet](../../set/SongSetPlayback.md) uses this scope so an entry can return to its chosen stems without rediscovering the folder. Both scopes check every selected source, its fingerprint, and whether its file changed during preparation. An unsupported scope value is rejected.
 
 The normal source requirements still apply: use WAV or M4A throughout the selected collection, with matching sample rates and mono or stereo sources. Playback keeps the original sample rate and uses the longest stem's duration. It does not resample the sources to a fixed rate.
 
-If the source folder has moved or the files have been renamed, use [relinked restoration](SongConfigurationRelink.md#restoring-playback) to verify a replacement folder and receive updated source locations alongside stopped playback. Regular restoration keeps the saved filename assignments; it does not search for replacements on its own.
+If the source folder has moved or the files have been renamed, use [relinked restoration](../relinking/SongConfigurationRelink.md#restoring-playback) to verify a replacement folder and receive updated source locations alongside stopped playback. Regular restoration keeps the saved filename assignments; it does not search for replacements on its own.
 
 A folder symlink is accepted after resolving it. Each track must resolve to its own saved filename directly inside that canonical folder. A file link that points elsewhere or gives an existing source a second name is rejected.
 
@@ -40,11 +40,11 @@ A folder symlink is accepted after resolving it. Each track must resolve to its 
 
 Restoration calculates the collection fingerprint and compares it with the saved value. It also checks each included track's individual fingerprint against the file assigned to that track. This second check matters when two filenames have been swapped: the collection can still match, but the saved settings would otherwise follow the wrong audio.
 
-Separate files containing identical audio keep their separate settings. Click and guide references follow the [reference exclusion rules](../audio/fingerprinting/StemCollection.md#reference-tracks). Their fingerprint stays `null`, so you can replace their audio without changing the musical collection's identity. They must still exist and meet the source requirements before the song can load.
+Separate files containing identical audio keep their separate settings. Click and guide references follow the [reference exclusion rules](../../audio/fingerprinting/StemCollection.md#reference-tracks). Their fingerprint stays `null`, so you can replace their audio without changing the musical collection's identity. They must still exist and meet the source requirements before the song can load.
 
 Before preparing playback, restoration records every source's file identity, size, and modification and change timestamps, including reference files. It checks those values again after fingerprinting and after output setup. If a source changes or is replaced along the way, loading fails instead of approving a fingerprint for different audio than the playback readers opened.
 
-These checks have the same [sampling limits](../audio/fingerprinting/StemFingerprint.md#cost-and-limits) as fingerprint inspection. They identify sampled content rather than proving every byte is unchanged. Successful verification is not a continuous check on files during playback.
+These checks have the same [sampling limits](../../audio/fingerprinting/StemFingerprint.md#cost-and-limits) as fingerprint inspection. They identify sampled content rather than proving every byte is unchanged. Successful verification is not a continuous check on files during playback.
 
 ## Restoring the mixer
 

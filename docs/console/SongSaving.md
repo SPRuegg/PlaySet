@@ -39,7 +39,7 @@ save
 
 The successful Save As changes the destination used by later `save` commands. It keeps the same song and track IDs because you are writing the current configuration to another path. The earlier file stays as it was unless you choose that path again.
 
-Both commands replace an existing regular file at the chosen destination. They use the [safe saving API](../songs/SongFile.md), which writes a unique temporary file before replacing the destination.
+Both commands replace an existing regular file at the chosen destination. They use the [safe saving API](../songs/files/SongFile.md), which writes a unique temporary file before replacing the destination.
 
 If Save As fails, the previous successful destination stays selected. A failed first Save As leaves no destination selected. Errors go to the error stream, and the console keeps accepting commands.
 
@@ -47,7 +47,7 @@ If Save As fails, the previous successful destination stays selected. A failed f
 
 When you open a configuration with a supplied song name or key, Save and Save As retain that exact text alongside your current mixer settings. Reopening or relinking does not replace it with a source filename or folder name. A song without either value stays without it.
 
-Supply these optional fields through the shared configuration API or in a valid [song configuration](../songs/SongConfiguration.md#optional-name-and-key).
+Supply these optional fields through the shared configuration API or in a valid [song configuration](../songs/configuration/SongConfiguration.md#optional-name-and-key).
 
 ## Keeping timing and sections
 
@@ -77,11 +77,11 @@ artwork
 
 The two artwork readings should report the same dimensions and byte count. Reopening uses the embedded image, so you can remove or move the original cover file after saving. Later saves keep that image alongside your current mixer settings and timing. Saving does not search for a replacement cover in the stem folder.
 
-A song without artwork stays valid and leaves the optional field out. Invalid embedded artwork rejects an Open before replacing your current song; your cover and save destination remain available. Artwork does not contribute to stem fingerprints or change mixer settings. [SongConfiguration](../songs/SongConfiguration.md#optional-artwork) explains the image and file-size limits.
+A song without artwork stays valid and leaves the optional field out. Invalid embedded artwork rejects an Open before replacing your current song; your cover and save destination remain available. Artwork does not contribute to stem fingerprints or change mixer settings. [SongConfiguration](../songs/configuration/SongConfiguration.md#optional-artwork) explains the image and file-size limits.
 
 ## Source checks and playback
 
-For newly loaded stems or an imported song, the console creates one [SongConfigurationCapture](../songs/SongConfigurationCapture.md) when saving is first requested and reuses it for later saves. The first successful capture establishes its expected fingerprints. Opening a saved configuration instead keeps its existing song and track IDs and uses its saved fingerprints as the baseline. Later saves recalculate those fingerprints and reject a collection mismatch or changed per-track assignment. Choosing another destination does not reset that source check.
+For newly loaded stems or an imported song, the console creates one [SongConfigurationCapture](../songs/playback/SongConfigurationCapture.md) when saving is first requested and reuses it for later saves. The first successful capture establishes its expected fingerprints. Opening a saved configuration instead keeps its existing song and track IDs and uses its saved fingerprints as the baseline. Later saves recalculate those fingerprints and reject a collection mismatch or changed per-track assignment. Choosing another destination does not reset that source check.
 
 Click and guide references keep their mixer settings but stay excluded from collection identity. Identical musical stems remain separate tracks with separate IDs and settings.
 

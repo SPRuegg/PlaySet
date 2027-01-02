@@ -1,7 +1,7 @@
 #include "song_configuration_relink.hpp"
 #include "song_configuration_relink_internal.hpp"
 
-#include "song_configuration_validation.hpp"
+#include "songs/configuration/song_configuration_validation.hpp"
 #include "audio/loading/stem_loader.hpp"
 #include "audio/fingerprinting/macos/fingerprint_source.hpp"
 

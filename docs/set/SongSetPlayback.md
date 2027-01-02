@@ -32,7 +32,7 @@ Activation opens only the tracks recorded in that entry's configuration, in thei
 
 For a prepared-audio entry, switching reopens the recorded paths, including files from different folders. Its source format, sample rate, channel count, and frame count must still match the recorded attributes. The files must also stay unchanged while the replacement is prepared. These checks do not compare an audio fingerprint: changes to samples that keep the same attributes between activations can still load. Saved configurations continue to use fingerprint verification.
 
-An unknown entry ID throws `std::out_of_range`. Saved-configuration source verification uses the existing [song restoration checks](../songs/SongConfigurationPlayback.md) and reports `SongSourceError` when the stems cannot be restored.
+An unknown entry ID throws `std::out_of_range`. Saved-configuration source verification uses the existing [song restoration checks](../songs/playback/SongConfigurationPlayback.md) and reports `SongSourceError` when the stems cannot be restored.
 
 Retaining the outgoing mixer settings does not reread or fingerprint its source files. If those files have moved since the song was loaded, you can still switch to another valid entry. Returning to the unavailable entry requires its sources to be readable and pass the appropriate checks again.
 

@@ -2,9 +2,9 @@
 #include "../importing/artwork_fixture.hpp"
 #include "importing/ableton/ableton_project.hpp"
 #include "set/song_set.hpp"
-#include "songs/song_configuration_capture.hpp"
-#include "songs/song_configuration_playback.hpp"
-#include "songs/song_file.hpp"
+#include "songs/playback/song_configuration_capture.hpp"
+#include "songs/playback/song_configuration_playback.hpp"
+#include "songs/files/song_file.hpp"
 
 #include <fstream>
 #include <iostream>

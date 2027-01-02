@@ -1,7 +1,7 @@
 #include "timing_grid.hpp"
 
 #include "importing/timing/tempo_map.hpp"
-#include "songs/song_configuration_validation.hpp"
+#include "songs/configuration/song_configuration_validation.hpp"
 
 #include <algorithm>
 #include <cmath>
