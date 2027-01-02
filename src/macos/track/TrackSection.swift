@@ -8,9 +8,9 @@ struct TrackSection: View {
             if let song = workspace.song {
                 TrackTimeline(duration: song.duration, playback: workspace.playback,
                               receivedAt: workspace.playbackReceivedAt, drawing: workspace.waveformDrawing,
-                              grid: song.timingGrid)
+                              grid: song.timingGrid, sections: song.sections)
                     .id(workspace.songGeneration)
-                if let error = song.waveform?.failureMessage {
+                if let error = waveformError(for: song) {
                     Label("Waveform unavailable", systemImage: "exclamationmark.triangle")
                         .font(.caption)
                         .foregroundStyle(.secondary)
@@ -22,5 +22,13 @@ struct TrackSection: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    private func waveformError(for song: LoadedSong) -> String? {
+        if let message = song.waveform?.failureMessage { return message }
+        if case .ready? = song.waveform, workspace.waveformDrawing == nil {
+            return "The waveform drawing could not be prepared."
+        }
+        return nil
     }
 }

@@ -416,7 +416,9 @@ final class SongWorkspace {
 
     private static func prepareDrawing(_ song: LoadedSong) async -> WaveformDrawing? {
         guard case let .ready(waveform)? = song.waveform else { return nil }
-        let preparation = Task.detached(priority: .utility) { WaveformDrawing.prepare(waveform) }
+        let preparation = Task.detached(priority: .utility) {
+            WaveformDrawing.prepare(waveform, sections: song.sections)
+        }
         return await withTaskCancellationHandler {
             await preparation.value
         } onCancel: {

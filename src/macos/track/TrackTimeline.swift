@@ -16,11 +16,13 @@ struct TrackTimeline: View {
     let receivedAt: ContinuousClock.Instant
     let drawing: WaveformDrawing?
     let grid: SongTimingGrid?
+    let sections: [LoadedSection]
 
     var body: some View {
         ZStack {
             TimelineView(.animation(minimumInterval: 1.0 / 60, paused: playback.status != .playing)) { _ in
-                TimelineFrame(duration: duration, position: displayedPosition, drawing: drawing, grid: grid)
+                TimelineFrame(duration: duration, position: displayedPosition, drawing: drawing,
+                              grid: grid, sections: sections)
             }
             .padding(.top, TrackTimelineLayout.topSpace)
             PlaybackNeedle()
@@ -30,8 +32,24 @@ struct TrackTimeline: View {
         .clipped()
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("Song waveform")
-        .accessibilityValue("Position \(Int(max(0, playback.position))) of \(Int(duration)) seconds")
+        .accessibilityValue(positionDescription)
         .allowsHitTesting(false)
+    }
+
+    private var positionDescription: String {
+        let description = "Position \(Int(max(0, playback.position))) of \(Int(duration)) seconds"
+        var lower = 0
+        var upper = sections.count
+        while lower < upper {
+            let middle = lower + (upper - lower) / 2
+            if sections[middle].start <= playback.position { lower = middle + 1 }
+            else { upper = middle }
+        }
+        guard lower > 0 else { return description }
+        let section = sections[lower - 1]
+        let atEnd = playback.position == duration && section.end == duration
+        guard playback.position < section.end || atEnd else { return description }
+        return "\(description), section \(section.name)"
     }
 
     private var displayedPosition: Double {
@@ -50,6 +68,7 @@ private struct TimelineFrame: View {
     let position: Double
     let drawing: WaveformDrawing?
     let grid: SongTimingGrid?
+    let sections: [LoadedSection]
 
     var body: some View {
         Canvas { context, size in
@@ -60,25 +79,71 @@ private struct TimelineFrame: View {
             let frame = CGRect(x: left, y: TrackTimelineLayout.verticalInset, width: width, height: height)
             let outline = Path(roundedRect: frame, cornerRadius: min(TrackTimelineLayout.frameRadius, width / 2))
             context.fill(outline, with: .color(Color(white: 27 / 255)))
+            let frames = visibleFrames(in: frame, viewport: size.width)
+            let viewport = frame.intersection(CGRect(origin: .zero, size: size))
+            guard !viewport.isNull, !viewport.isEmpty else { return }
+            for section in frames { section.drawBackground(in: &context) }
+            var clipped = context
+            clipped.clip(to: outline)
+            var baseline = Path()
+            baseline.move(to: CGPoint(x: viewport.minX, y: frame.midY))
+            baseline.addLine(to: CGPoint(x: viewport.maxX, y: frame.midY))
+            clipped.stroke(baseline, with: .color(Color(white: 85 / 255)), lineWidth: 1)
             if let drawing {
-                var clipped = context
-                clipped.clip(to: outline)
-                drawWaveform(drawing, context: &clipped, frame: frame, viewport: size.width)
+                for section in frames {
+                    guard let id = section.section?.id, let waveform = drawing.sections[id] else { continue }
+                    var scoped = clipped
+                    scoped.clip(to: section.outline)
+                    drawWaveform(waveform, context: &scoped, frame: section.rect,
+                                 viewport: section.rect.intersection(viewport))
+                }
+                let scale = Double(TrackTimelineLayout.pointsPerSecond)
+                let from = max(0, Double(viewport.minX - frame.minX) / scale)
+                let to = min(duration, Double(viewport.maxX - frame.minX) / scale)
+                for waveform in drawing.visibleUnsectioned(from: from, to: to) {
+                    let range = CGRect(x: frame.minX + CGFloat(waveform.sourceStart) * TrackTimelineLayout.pointsPerSecond,
+                                       y: frame.minY, width: waveform.width, height: frame.height)
+                    drawWaveform(waveform, context: &clipped, frame: range, viewport: range.intersection(viewport))
+                }
             }
-            if let grid {
-                var clipped = context
-                clipped.clip(to: outline)
-                drawGrid(grid, context: &clipped, frame: frame, viewport: size.width)
-            }
-            context.stroke(outline, with: .color(Color(white: 64 / 255)), lineWidth: 1)
+            if let grid { drawGrid(grid, context: &clipped, frame: frame, viewport: viewport) }
+            for section in frames { section.drawBorder(in: &context) }
+            for section in frames { section.drawName(in: &context) }
         }
     }
 
-    private func drawGrid(_ grid: SongTimingGrid, context: inout GraphicsContext,
-                          frame: CGRect, viewport: CGFloat) {
+    private func visibleFrames(in frame: CGRect, viewport: CGFloat) -> [SectionFrame] {
+        guard !sections.isEmpty else { return [SectionFrame(section: nil, rect: frame, active: false)] }
         let scale = Double(TrackTimelineLayout.pointsPerSecond)
         let from = max(0, Double(-frame.minX) / scale)
         let to = min(duration, Double(viewport - frame.minX) / scale)
+        var lower = 0
+        var upper = sections.count
+        while lower < upper {
+            let middle = lower + (upper - lower) / 2
+            if sections[middle].end < from { lower = middle + 1 }
+            else { upper = middle }
+        }
+        var frames: [SectionFrame] = []
+        for section in sections[lower...] {
+            if section.start > to { break }
+            let start = max(0, section.start)
+            let end = min(duration, section.end)
+            guard end > start else { continue }
+            let rect = CGRect(x: frame.minX + CGFloat(start) * TrackTimelineLayout.pointsPerSecond,
+                              y: frame.minY, width: CGFloat(end - start) * TrackTimelineLayout.pointsPerSecond,
+                              height: frame.height)
+            let active = position >= start && (position < end || (position == duration && end == duration))
+            frames.append(SectionFrame(section: section, rect: rect, active: active))
+        }
+        return frames
+    }
+
+    private func drawGrid(_ grid: SongTimingGrid, context: inout GraphicsContext,
+                          frame: CGRect, viewport: CGRect) {
+        let scale = Double(TrackTimelineLayout.pointsPerSecond)
+        let from = max(0, Double(viewport.minX - frame.minX) / scale)
+        let to = min(duration, Double(viewport.maxX - frame.minX) / scale)
         guard frame.height > 20 else { return }
         var beats = Path()
         var measures = Path()
@@ -98,23 +163,19 @@ private struct TimelineFrame: View {
         context.stroke(measures, with: .color(Color(white: 129 / 255)), lineWidth: 1.2)
     }
 
-    private func drawWaveform(_ drawing: WaveformDrawing, context: inout GraphicsContext,
-                              frame: CGRect, viewport: CGFloat) {
-        var baseline = Path()
-        baseline.move(to: CGPoint(x: max(0, frame.minX), y: frame.midY))
-        baseline.addLine(to: CGPoint(x: min(viewport, frame.maxX), y: frame.midY))
-        context.stroke(baseline, with: .color(Color(white: 85 / 255)), lineWidth: 1)
-        guard !drawing.tiles.isEmpty, drawing.tileWidth > 0 else { return }
+    private func drawWaveform(_ drawing: SectionWaveformDrawing, context: inout GraphicsContext,
+                              frame: CGRect, viewport: CGRect) {
+        guard !viewport.isNull, !viewport.isEmpty, !drawing.tiles.isEmpty, drawing.tileWidth > 0 else { return }
         let count = Double(drawing.tiles.count)
-        let first = Int(min(count, max(0, floor(Double(-frame.minX / drawing.tileWidth)))))
-        let last = Int(min(count, max(0, ceil(Double((viewport - frame.minX) / drawing.tileWidth)))))
+        let first = Int(min(count, max(0, floor(Double((viewport.minX - frame.minX) / drawing.tileWidth)))))
+        let last = Int(min(count, max(0, ceil(Double((viewport.maxX - frame.minX) / drawing.tileWidth)))))
         guard first < last else { return }
         for index in first..<last {
             let tile = drawing.tiles[index]
-            var translated = context
-            translated.translateBy(x: frame.minX + tile.start, y: frame.minY)
-            translated.scaleBy(x: 1, y: frame.height)
-            translated.fill(tile.path, with: .color(Color(white: 141 / 255)))
+            var image = context.resolve(Image(decorative: tile.image, scale: 1).renderingMode(.template))
+            image.shading = .color(Color(white: 141 / 255))
+            context.draw(image, in: CGRect(x: frame.minX + tile.start, y: frame.minY,
+                                          width: tile.width, height: frame.height))
         }
     }
 }

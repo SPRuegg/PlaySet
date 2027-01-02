@@ -114,6 +114,7 @@ set(PLAYSET_MACOS_SOURCES
   "${CMAKE_CURRENT_SOURCE_DIR}/LiveSetSelectionView.swift"
   "${CMAKE_CURRENT_SOURCE_DIR}/track/TrackSection.swift"
   "${CMAKE_CURRENT_SOURCE_DIR}/track/TrackTimeline.swift"
+  "${CMAKE_CURRENT_SOURCE_DIR}/track/SectionFrame.swift"
   "${CMAKE_CURRENT_SOURCE_DIR}/track/WaveformDrawing.swift"
   "${CMAKE_CURRENT_SOURCE_DIR}/set/SetSection.swift"
   "${CMAKE_CURRENT_SOURCE_DIR}/set/SongTile.swift"
