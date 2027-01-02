@@ -29,20 +29,14 @@ struct WaveformDrawing: Sendable {
             guard !Task.isCancelled else { return nil }
             let last = min(first + columnsPerTile, columns.count)
             var path = Path()
-            path.move(to: CGPoint(x: 0, y: 0.5 - columns[first].maximum * amplitude))
             for column in first..<last {
-                let x = Double(column - first) * columnWidth
-                let y = 0.5 - columns[column].maximum * amplitude
-                path.addLine(to: CGPoint(x: x, y: y))
-                path.addLine(to: CGPoint(x: x + columnWidth, y: y))
+                let left = Double(column - first) * columnWidth
+                let right = Double(column - first + 1) * columnWidth
+                let top = 0.5 - columns[column].maximum * amplitude
+                let bottom = 0.5 - columns[column].minimum * amplitude
+                guard bottom > top else { continue }
+                path.addRect(CGRect(x: left, y: top, width: right - left, height: bottom - top))
             }
-            for column in (first..<last).reversed() {
-                let x = Double(column - first) * columnWidth
-                let y = 0.5 - columns[column].minimum * amplitude
-                path.addLine(to: CGPoint(x: x + columnWidth, y: y))
-                path.addLine(to: CGPoint(x: x, y: y))
-            }
-            path.closeSubpath()
             tiles.append(WaveformTile(start: CGFloat(Double(first) * columnWidth), path: path))
         }
         return WaveformDrawing(width: CGFloat(width), tileWidth: CGFloat(tileWidth), tiles: tiles)
